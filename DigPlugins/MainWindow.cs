@@ -3185,7 +3185,7 @@ public sealed class MainWindow
             plugin.SoloTreeAutomationEnabled ? "运行中" : "未启动");
         ImGui.SameLine();
         ImGui.TextWrapped(plugin.SoloTreeAutomationStatus);
-        ImGui.TextDisabled("靠近设施后开启；事件内直接发包，允许翻倍时继续砍树，结算后自动开始下一轮，关闭开关才停止。");
+        ImGui.TextDisabled("靠近设施后开启；持续挑战、领取奖励并自动开始下一轮，关闭开关停止。");
     }
 
     private void DrawSoloTreeCapturePage()

@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Dalamud.Hooking;
@@ -252,25 +251,13 @@ internal sealed unsafe class SoloTreePacketCapture : IDisposable
             return false;
         }
 
-        const int packetSize = 52;
-        var packet = new byte[packetSize];
-        BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(0x00, 2), 0x0119);
-        BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(0x08, 4), 32);
-        BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(0x10, 4), 1);
-        BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(0x20, 4), eventId);
-        BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(0x24, 2), unchecked((ushort)scene));
-        packet[0x26] = subtype;
-        packet[0x27] = parameter.HasValue ? (byte)1 : (byte)0;
-        if (parameter.HasValue)
-            BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(0x28, 4), parameter.Value);
-
-        return TrySendPacket(packet, requireAutomation, out error);
+        return TrySendPacket(SoloTreeEventPackets.BuildAction(subtype, parameter), requireAutomation, out error);
     }
 
     public bool TryCompleteSoloTreeEvent(out string error)
     {
         error = string.Empty;
-        if (!OwnsSoloTreeEvent || !IsSoloTreeEventActive || eventCompleteHook is null)
+        if (!OwnsSoloTreeEvent || !IsSoloTreeEventActive || zoneUpHook is null)
         {
             error = "没有由自动流程接管的孤树事件。";
             return false;
@@ -278,9 +265,17 @@ internal sealed unsafe class SoloTreePacketCapture : IDisposable
 
         try
         {
-            var payload = 0u;
-            PacketDispatcher.SendEventCompletePacket(
-                new EventId { Id = 0x00240006 }, 14, 0, &payload, 0, null);
+            if (!TrySendPacket(SoloTreeEventPackets.BuildComplete(), requireAutomation: true, out error))
+                return false;
+
+            // This acknowledges only that the client accepted the send. The
+            // controller still requires the inventory balance to increase.
+            Publish(new SoloTreeCapturedPacket(
+                Interlocked.Increment(ref sequence), DateTimeOffset.UtcNow,
+                "ClientToServer", "EventComplete/0", 0x00240006, 14,
+                0, 0, 0, false, 0, []));
+            Interlocked.CompareExchange(ref activeEventId, 0, 0x00240006);
+            Interlocked.Exchange(ref ownsSoloTreeEvent, 0);
             return true;
         }
         catch (Exception ex)
@@ -291,48 +286,7 @@ internal sealed unsafe class SoloTreePacketCapture : IDisposable
         }
     }
 
-    public bool TryResendSoloTreeSettlement(out string error)
-    {
-        error = string.Empty;
-        if (!hasAutomationCredential() || eventCompleteHook is null || zoneUpHook is null)
-        {
-            error = "结算接口不可用。";
-            return false;
-        }
-
-        try
-        {
-            var payload = 0u;
-            var cashOutPacket = BuildEventActionPacket(0x00240006, 14, 8, null);
-            if (!TrySendPacket(cashOutPacket, requireAutomation: true, out error))
-                return false;
-            PacketDispatcher.SendEventCompletePacket(
-                new EventId { Id = 0x00240006 }, 14, 0, &payload, 0, null);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            log.Warning(ex, "Failed to retry SoloTree settlement");
-            error = ex.Message;
-            return false;
-        }
-    }
-
-    private static byte[] BuildEventActionPacket(uint eventId, short scene, byte subtype, uint? parameter)
-    {
-        const int packetSize = 52;
-        var packet = new byte[packetSize];
-        BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(0x00, 2), 0x0119);
-        BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(0x08, 4), 32);
-        BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(0x10, 4), 1);
-        BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(0x20, 4), eventId);
-        BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(0x24, 2), unchecked((ushort)scene));
-        packet[0x26] = subtype;
-        packet[0x27] = parameter.HasValue ? (byte)1 : (byte)0;
-        if (parameter.HasValue)
-            BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(0x28, 4), parameter.Value);
-        return packet;
-    }
+    public bool TryResendSoloTreeSettlement(out string error) => TryCompleteSoloTreeEvent(out error);
 
     public bool TrySendCapturedSoloTreeSwingPacket(out string error) =>
         TrySendEventAction(0x00240006, 14, 10, 72, out error);
@@ -435,7 +389,8 @@ internal sealed unsafe class SoloTreePacketCapture : IDisposable
     }
 
     private bool ShouldRecord =>
-        Volatile.Read(ref captureEnabled) != 0 && hasDeveloperCredential();
+        (Volatile.Read(ref captureEnabled) != 0 && hasDeveloperCredential()) ||
+        Volatile.Read(ref automationEnabled) != 0;
 
     private bool ShouldObserve =>
         (Volatile.Read(ref captureEnabled) != 0 && hasDeveloperCredential()) ||

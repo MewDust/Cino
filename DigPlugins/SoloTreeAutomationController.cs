@@ -11,10 +11,15 @@ internal sealed unsafe class SoloTreeAutomationController : IDisposable
     private const uint SoloTreeObjectBaseId = 197371;
     private const uint SoloTreeEventId = 0x00240006;
     private const short SoloTreeScene = 14;
+    private const uint SoloTreeDifficulty = 2;
     private const int MaximumSwingActions = 30;
-    private static readonly TimeSpan ActionDelay = TimeSpan.FromMilliseconds(150);
+    private int actionIntervalMilliseconds = 0;
+    private TimeSpan ActionDelay => TimeSpan.FromMilliseconds(actionIntervalMilliseconds);
     private static readonly TimeSpan ResponseTimeout = TimeSpan.FromSeconds(10);
-    private static readonly TimeSpan CashOutWait = TimeSpan.FromSeconds(10);
+    // Response-driven sends and a 7.5s scene budget were validated together.
+    // Shorter 6s/7s trials with action delays missed payouts; retain a fallback.
+    private const int ConservativeRoundMilliseconds = 10250;
+    private int minimumSuccessfulRoundMilliseconds = 7500;
     private static readonly TimeSpan SettlementTimeout = TimeSpan.FromSeconds(30);
 
     private enum AutomationStage
@@ -22,7 +27,7 @@ internal sealed unsafe class SoloTreeAutomationController : IDisposable
         Idle, FindAndInteract, WaitForEvent, SendEntryAction, WaitForYield21,
         SendDifficultyAction, WaitForYield23, SendSwingAction, WaitForYield24,
         SendDoubleDown, WaitForYield25,
-        SendCashOut, WaitForCashOut, SendComplete, WaitForComplete, WaitForSettlement,
+        SendComplete, WaitForComplete, WaitForSettlement,
     }
 
     private readonly SoloTreePacketCapture capture;
@@ -42,12 +47,31 @@ internal sealed unsafe class SoloTreeAutomationController : IDisposable
     private int consecutiveFullRewardRounds;
     private int failedRounds;
     private bool roundSucceeded;
+    private bool reachedFinalStage;
+    private DateTime eventStartedAt;
     private bool recoveryAfterComplete;
     private long reward;
     private int balanceBeforeSettlement;
+    private bool balanceBeforeSettlementCaptured;
+    private DateTime treeStartedAt;
+    private DateTime serverTimeSampleAt;
+    private int? serverSecondsRemaining;
+    private uint? lastSwingPosition;
+    private int? lastSwingQuality;
+    private int? remainingHealth;
     private SoloTreeAim aim = new();
     private string status = "自动孤树无援未启动";
     private int enabled;
+    private int? diagnosticRoundLimit;
+    private readonly List<SoloTreeRoundCheck> diagnosticRounds = [];
+    private int completedRounds;
+    private uint? roundEntryBalance;
+    private DateTimeOffset? roundStartedAt;
+    private DateTimeOffset? completeSentAt;
+    private DateTimeOffset? finalResultReceivedAt;
+    private int settlementMinimumRoundMilliseconds;
+    private int settlementActionIntervalMilliseconds;
+    private int roundSwingStart;
 
     public SoloTreeAutomationController(
         SoloTreePacketCapture capture, IObjectTable objectTable,
@@ -58,20 +82,66 @@ internal sealed unsafe class SoloTreeAutomationController : IDisposable
         this.log = log;
         this.hasCredential = hasCredential;
         capture.PacketObserved += OnPacketObserved;
+        SoloTreeMcpDiagnostics.Attach(this, capture);
     }
 
     public bool Enabled => Volatile.Read(ref enabled) != 0;
     public string Status => Volatile.Read(ref status);
 
+    internal string StageName => stage.ToString();
+    internal int SwingActionsSent => swingActionsSent;
+    internal int TreeSwingActions => treeSwingActions;
+    internal int TreesCompleted => treesCompleted;
+    internal int DoubleDowns => doubleDowns;
+    internal int CompletedFullRewardRounds => completedFullRewardRounds;
+    internal int ConsecutiveFullRewardRounds => consecutiveFullRewardRounds;
+    internal int FailedRounds => failedRounds;
+    internal bool RoundSucceeded => roundSucceeded;
+    internal bool ReachedFinalStage => reachedFinalStage;
+    internal long Reward => reward;
+    internal int BalanceBeforeSettlement => balanceBeforeSettlement;
+    internal bool HasBalanceBeforeSettlement => balanceBeforeSettlementCaptured;
+    internal uint? LastSwingPosition => lastSwingPosition;
+    internal int? LastSwingQuality => lastSwingQuality;
+    internal int? RemainingHealth => remainingHealth;
+    internal double? SecondsRemaining => serverSecondsRemaining.HasValue
+        ? Math.Max(0, serverSecondsRemaining.Value - (DateTime.UtcNow - serverTimeSampleAt).TotalSeconds)
+        : null;
+
+    public void StartDiagnosticRun(int rounds)
+    {
+        if (rounds is < 1 or > 10) throw new ArgumentOutOfRangeException(nameof(rounds));
+        if (Enabled) throw new InvalidOperationException("请先停止当前自动流程");
+        SetEnabled(true);
+        if (Enabled) diagnosticRoundLimit = rounds;
+    }
+
+    public string GetDiagnosticReport(int maxRounds = 10) => System.Text.Json.JsonSerializer.Serialize(new
+    {
+        RequestedRounds = diagnosticRoundLimit,
+        Difficulty = SoloTreeDifficulty,
+        ActionIntervalMilliseconds = ActionDelay.TotalMilliseconds,
+        MinimumRoundSeconds = minimumSuccessfulRoundMilliseconds / 1000d,
+        CompletedRounds = completedRounds,
+        Enabled,
+        Status,
+        Rounds = diagnosticRounds.TakeLast(Math.Clamp(maxRounds, 1, 10)).ToArray(),
+    });
+
     public void SetEnabled(bool value)
     {
         if (!value) { Stop("自动孤树无援已停止"); return; }
+        // The user-facing switch always selects continuous operation, including
+        // when a bounded diagnostic run is already active.
+        diagnosticRoundLimit = null;
         if (Enabled) return;
         if (!hasCredential()) { status = "当前凭证不可运行自动孤树无援"; return; }
         if (!capture.IsAutomationAvailable) { status = "孤树事件收发接口不完整，未启动"; return; }
         if (capture.IsSoloTreeEventActive) { status = "请先结束当前孤树事件，再开启自动流程"; return; }
 
         observedPackets.Clear();
+        diagnosticRounds.Clear();
+        completedRounds = 0;
         swingActionsSent = 0;
         treeSwingActions = 0;
         treesCompleted = 0;
@@ -79,16 +149,18 @@ internal sealed unsafe class SoloTreeAutomationController : IDisposable
         completedFullRewardRounds = 0;
         consecutiveFullRewardRounds = 0;
         failedRounds = 0;
+        balanceBeforeSettlement = 0;
+        balanceBeforeSettlementCaptured = false;
         roundSucceeded = false;
         recoveryAfterComplete = false;
         reward = 0;
-        aim = new SoloTreeAim();
+        ResetRoundProgress();
         lastProgressAt = DateTime.UtcNow;
         nextActionAt = lastProgressAt;
         stage = AutomationStage.FindAndInteract;
         capture.SetAutomationEnabled(true);
         Interlocked.Exchange(ref enabled, 1);
-        status = "等待交互孤树无援，事件内使用发包操作";
+        status = "持续循环已开启，等待交互孤树无援";
     }
 
     public void Update()
@@ -108,17 +180,20 @@ internal sealed unsafe class SoloTreeAutomationController : IDisposable
                 (long)balanceInventory->GetGoldSaucerCoin() - balanceBeforeSettlement >= reward)
             {
                 var settledReward = reward;
-                completedFullRewardRounds++;
-                consecutiveFullRewardRounds = settledReward == 750 ? consecutiveFullRewardRounds + 1 : 0;
+                var actualReward = (long)balanceInventory->GetGoldSaucerCoin() - balanceBeforeSettlement;
+                if (reachedFinalStage) completedFullRewardRounds++;
+                consecutiveFullRewardRounds = reachedFinalStage ? consecutiveFullRewardRounds + 1 : 0;
+                var wasFinalStage = reachedFinalStage;
+                if (RecordRoundResult(true, null)) return;
                 roundSucceeded = false;
                 reward = 0;
                 ResetRoundProgress();
                 stage = AutomationStage.FindAndInteract;
                 nextActionAt = now + ActionDelay;
                 lastProgressAt = now;
-                status = settledReward == 750
-                    ? $"已确认到账 {settledReward} 金碟币，连续满额 {consecutiveFullRewardRounds} 轮，继续挑战"
-                    : $"已到账 {settledReward} 金碟币（非满额），连续满额计数已清零，继续挑战";
+                status = wasFinalStage
+                    ? $"已确认最终档奖励到账 {actualReward} 金碟币，连续完成 {consecutiveFullRewardRounds} 轮，继续挑战"
+                    : $"已确认到账 {actualReward} 金碟币（服务器奖励 {settledReward}），继续挑战";
                 return;
             }
 
@@ -126,25 +201,21 @@ internal sealed unsafe class SoloTreeAutomationController : IDisposable
             {
                 failedRounds++;
                 consecutiveFullRewardRounds = 0;
-                PrepareNextRound($"满额结果 30 秒内未收到金碟币到账确认，已记录并自动重开（失败轮数 {failedRounds}）");
+                var balance = balanceInventory == null ? "不可读" : balanceInventory->GetGoldSaucerCoin().ToString();
+                log.Warning("SoloTree settlement unconfirmed: expected={Reward}, before={Before}, current={Current}",
+                    reward, balanceBeforeSettlement, balance);
+                if (RecordRoundResult(false, "服务器成功结果未确认到账")) return;
+                minimumSuccessfulRoundMilliseconds = Math.Max(
+                    minimumSuccessfulRoundMilliseconds, ConservativeRoundMilliseconds);
+                if (diagnosticRoundLimit.HasValue)
+                    Stop($"本轮成功结果为 {reward} 金碟币，但未确认到账（结算前 {balanceBeforeSettlement}，当前 {balance}）；已停止并保留本轮记录");
+                else
+                    PrepareNextRound($"本轮 {reward} 金碟币未确认到账，已恢复保守结算窗口并保留记录，继续下一轮（失败轮数 {failedRounds}）");
             }
             return;
         }
-        if (stage == AutomationStage.WaitForCashOut)
-        {
-            var inventory = InventoryManager.Instance();
-            if (inventory != null &&
-                (long)inventory->GetGoldSaucerCoin() - balanceBeforeSettlement >= reward)
-            {
-                QueueAction(AutomationStage.SendComplete, "已检测到金碟币到账，准备结束事件");
-                return;
-            }
-
-            if (now - lastProgressAt >= CashOutWait)
-                QueueAction(AutomationStage.SendComplete, "领奖等待窗口结束，准备结束事件并核对到账");
-            return;
-        }
-        if (stage != AutomationStage.FindAndInteract && now - lastProgressAt > ResponseTimeout)
+        if (stage is not (AutomationStage.FindAndInteract or AutomationStage.SendComplete) &&
+            now - lastProgressAt > ResponseTimeout)
         {
             Recover($"孤树无援在 {stage} 等待超时");
             return;
@@ -153,8 +224,25 @@ internal sealed unsafe class SoloTreeAutomationController : IDisposable
         if (stage == AutomationStage.FindAndInteract) { TryInteractWithSoloTreeObject(); return; }
         if (stage == AutomationStage.SendComplete)
         {
+            if (roundSucceeded && reward > 0)
+            {
+                var finishAt = eventStartedAt.AddMilliseconds(minimumSuccessfulRoundMilliseconds);
+                if (now < finishAt)
+                {
+                    nextActionAt = finishAt;
+                    status = $"服务器已确认最终档奖励 {reward} 金碟币，准备完成本轮结算";
+                    return;
+                }
+                var inventory = InventoryManager.Instance();
+                if (inventory == null) { Recover("暂时无法读取金碟币余额"); return; }
+                balanceBeforeSettlement = unchecked((int)inventory->GetGoldSaucerCoin());
+                balanceBeforeSettlementCaptured = true;
+            }
             stage = AutomationStage.WaitForComplete;
             lastProgressAt = now;
+            completeSentAt = DateTimeOffset.UtcNow;
+            settlementMinimumRoundMilliseconds = minimumSuccessfulRoundMilliseconds;
+            settlementActionIntervalMilliseconds = actionIntervalMilliseconds;
             if (!capture.TryCompleteSoloTreeEvent(out var error))
             {
                 Recover($"结束孤树事件失败：{error}");
@@ -162,30 +250,14 @@ internal sealed unsafe class SoloTreeAutomationController : IDisposable
             }
             status = roundSucceeded && reward > 0
                 ? $"结束成功事件，等待 {reward} 金碟币到账"
-                : "本轮未达满奖励，正在结束事件并自动重开";
-            return;
-        }
-
-        if (stage == AutomationStage.SendCashOut)
-        {
-            var inventory = InventoryManager.Instance();
-            if (inventory == null) { Recover("暂时无法读取金碟币余额"); return; }
-            balanceBeforeSettlement = unchecked((int)inventory->GetGoldSaucerCoin());
-            stage = AutomationStage.WaitForCashOut;
-            lastProgressAt = now;
-            if (!capture.TrySendEventAction(SoloTreeEventId, SoloTreeScene, 8, null, out var cashOutError))
-            {
-                Recover($"提交结算选择失败：{cashOutError}");
-                return;
-            }
-            status = $"已提交领取选择，等待 {reward} 金碟币到账";
+                : "本轮挑战失败，正在结束事件并自动重开";
             return;
         }
 
         var action = stage switch
         {
             AutomationStage.SendEntryAction => (Subtype: (byte)7, Parameter: (uint?)0, Next: AutomationStage.WaitForYield21),
-            AutomationStage.SendDifficultyAction => (Subtype: (byte)9, Parameter: (uint?)1, Next: AutomationStage.WaitForYield23),
+            AutomationStage.SendDifficultyAction => (Subtype: (byte)9, Parameter: (uint?)SoloTreeDifficulty, Next: AutomationStage.WaitForYield23),
             AutomationStage.SendSwingAction => (Subtype: (byte)10, Parameter: (uint?)aim.Position, Next: AutomationStage.WaitForYield24),
             AutomationStage.SendDoubleDown => (Subtype: (byte)11, Parameter: (uint?)null, Next: AutomationStage.WaitForYield25),
             _ => default,
@@ -206,12 +278,12 @@ internal sealed unsafe class SoloTreeAutomationController : IDisposable
             Recover(sendError);
             return;
         }
-        if (action.Subtype == 10) { swingActionsSent++; treeSwingActions++; }
+        if (action.Subtype == 10) { swingActionsSent++; treeSwingActions++; lastSwingPosition = action.Parameter; }
         if (action.Subtype == 11) doubleDowns++;
         status = action.Subtype switch
         {
             7 => "已提交开始动作，等待服务器初始化",
-            9 => "已提交难度选项 1，等待挥砍就绪",
+            9 => $"已提交难度选项 {SoloTreeDifficulty}，等待挥砍就绪",
             11 => $"已提交第 {doubleDowns} 次翻倍，等待下一棵树",
             _ => $"已提交第 {swingActionsSent} 次挥砍，等待服务器结果",
         };
@@ -221,6 +293,7 @@ internal sealed unsafe class SoloTreeAutomationController : IDisposable
     {
         Stop("自动孤树无援已停止");
         capture.PacketObserved -= OnPacketObserved;
+        SoloTreeMcpDiagnostics.Detach(this);
     }
 
     private void OnPacketObserved(SoloTreeCapturedPacket packet)
@@ -235,6 +308,7 @@ internal sealed unsafe class SoloTreeAutomationController : IDisposable
         switch (packet.Kind)
         {
             case "EventPlay" when stage == AutomationStage.WaitForEvent:
+                eventStartedAt = packet.CapturedAt.UtcDateTime;
                 QueueAction(AutomationStage.SendEntryAction, "已进入孤树事件，准备提交开始动作");
                 break;
             case "EventYield/21" when stage == AutomationStage.WaitForYield21:
@@ -246,6 +320,8 @@ internal sealed unsafe class SoloTreeAutomationController : IDisposable
                     Recover("孤树挥砍就绪数据无效");
                     return;
                 }
+                treeStartedAt = DateTime.UtcNow;
+                remainingHealth = (int)ready[2];
                 QueueAction(AutomationStage.SendSwingAction, "服务器允许挥砍，准备提交动作");
                 break;
             case "EventYield/24" when stage == AutomationStage.WaitForYield24:
@@ -260,6 +336,14 @@ internal sealed unsafe class SoloTreeAutomationController : IDisposable
                 aim = new SoloTreeAim();
                 treeSwingActions = 0;
                 roundSucceeded = false;
+                reachedFinalStage = false;
+                remainingHealth = (int)next[1];
+                lastSwingPosition = null;
+                lastSwingQuality = null;
+                treeStartedAt = DateTime.UtcNow;
+                // Yield 25 carries the remaining game time in seconds in [6].
+                serverSecondsRemaining = next[6] is >= 0 and <= 120 ? (int)next[6] : null;
+                serverTimeSampleAt = treeStartedAt;
                 QueueAction(AutomationStage.SendSwingAction, $"翻倍已开始，下一棵树剩余 {next[1]}，准备挥砍");
                 break;
             default:
@@ -270,6 +354,7 @@ internal sealed unsafe class SoloTreeAutomationController : IDisposable
                     if (recoveryAfterComplete)
                     {
                         recoveryAfterComplete = false;
+                        if (RecordRoundResult(false, status)) break;
                         PrepareNextRound($"已恢复事件状态，准备重新挑战（失败轮数 {failedRounds}）");
                     }
                     else if (roundSucceeded && reward > 0)
@@ -280,7 +365,8 @@ internal sealed unsafe class SoloTreeAutomationController : IDisposable
                     {
                         failedRounds++;
                         consecutiveFullRewardRounds = 0;
-                        PrepareNextRound($"本轮未获得满额奖励，自动继续（失败轮数 {failedRounds}）");
+                        if (RecordRoundResult(false, "本轮挥砍或翻倍失败")) break;
+                        PrepareNextRound($"本轮挑战失败，自动继续（失败轮数 {failedRounds}）");
                     }
                 }
                 break;
@@ -289,17 +375,22 @@ internal sealed unsafe class SoloTreeAutomationController : IDisposable
 
     private void HandleSwingResult(SoloTreeCapturedPacket packet)
     {
-        if (packet.Parameters is not { Length: >= 9 } result || result[0] != 1)
+        if (packet.Parameters is not { Length: >= 9 } result || result[0] != 1 ||
+            result[1] is < 0 or > 3 || result[2] < 0)
         {
             Recover("服务器未接受当前孤树动作");
             return;
         }
+        lastSwingQuality = (int)result[1];
+        remainingHealth = (int)result[2];
         // [1] is hit quality, [2] remaining health, [5] completion.
         // Weak hits can finish a tree; critical hits need not finish it.
         if (result[5] == 1)
         {
             roundSucceeded = result[2] == 0;
             reward = roundSucceeded ? result[7] : 0;
+            reachedFinalStage = roundSucceeded && result[8] == 0;
+            if (reachedFinalStage) finalResultReceivedAt = packet.CapturedAt;
             if (roundSucceeded)
                 treesCompleted++;
             // The last field carries the next stake; [6] changes across bonus
@@ -309,8 +400,8 @@ internal sealed unsafe class SoloTreeAutomationController : IDisposable
                 QueueAction(AutomationStage.SendDoubleDown, $"第 {treesCompleted} 棵树已砍倒，准备翻倍继续");
                 return;
             }
-            QueueAction(roundSucceeded ? AutomationStage.SendCashOut : AutomationStage.SendComplete, roundSucceeded
-                ? "服务器确认树已砍倒，准备结算本轮"
+            QueueAction(AutomationStage.SendComplete, roundSucceeded
+                ? $"服务器确认最终档奖励 {reward} 金碟币，准备结算本轮"
                 : "服务器报告本轮结束，准备退出事件");
             return;
         }
@@ -319,7 +410,7 @@ internal sealed unsafe class SoloTreeAutomationController : IDisposable
             Recover("服务器状态已结束但未确认成功");
             return;
         }
-        aim.Observe((int)result[1]);
+        aim.Observe((int)result[1], (int)result[2]);
         QueueAction(AutomationStage.SendSwingAction, $"挥砍评价 {result[1]}，剩余 {result[2]}，调整下一次位置为 {aim.Position}");
     }
 
@@ -380,6 +471,33 @@ internal sealed unsafe class SoloTreeAutomationController : IDisposable
         treesCompleted = 0;
         doubleDowns = 0;
         aim = new SoloTreeAim();
+        serverSecondsRemaining = null;
+        lastSwingPosition = null;
+        lastSwingQuality = null;
+        remainingHealth = null;
+        reachedFinalStage = false;
+    }
+
+    private bool RecordRoundResult(bool confirmed, string? failure)
+    {
+        var inventory = InventoryManager.Instance();
+        uint? balance = inventory == null ? null : inventory->GetGoldSaucerCoin();
+        var checkedAt = DateTimeOffset.UtcNow;
+        diagnosticRounds.Add(new SoloTreeRoundCheck(
+            ++completedRounds, checkedAt, roundEntryBalance,
+            balanceBeforeSettlementCaptured ? balanceBeforeSettlement : null,
+            balance, reward, confirmed, treesCompleted, failure,
+            roundStartedAt, completeSentAt,
+            roundStartedAt.HasValue ? (checkedAt - roundStartedAt.Value).TotalSeconds : null,
+            swingActionsSent - roundSwingStart, reachedFinalStage,
+            balanceBeforeSettlementCaptured && balance.HasValue
+                ? (long)balance.Value - balanceBeforeSettlement : null,
+            eventStartedAt == default ? null : new DateTimeOffset(eventStartedAt),
+            finalResultReceivedAt, settlementMinimumRoundMilliseconds, settlementActionIntervalMilliseconds));
+        if (diagnosticRounds.Count > 64) diagnosticRounds.RemoveAt(0);
+        if (!diagnosticRoundLimit.HasValue || completedRounds < diagnosticRoundLimit.Value) return false;
+        Stop($"已完成 {completedRounds} 轮检查，确认到账 {diagnosticRounds.Count(item => item.RewardConfirmed)} 轮，自动流程已停止");
+        return true;
     }
 
     private void TryInteractWithSoloTreeObject()
@@ -389,9 +507,25 @@ internal sealed unsafe class SoloTreeAutomationController : IDisposable
         if (target is null) { status = "请靠近孤树无援设施后开启自动流程"; return; }
         var targetSystem = TargetSystem.Instance();
         if (targetSystem == null) { Recover("当前无法取得游戏交互系统"); return; }
+        var inventory = InventoryManager.Instance();
+        roundEntryBalance = inventory == null ? null : inventory->GetGoldSaucerCoin();
+        roundStartedAt = DateTimeOffset.UtcNow;
+        completeSentAt = null;
+        finalResultReceivedAt = null;
+        roundSwingStart = swingActionsSent;
+        balanceBeforeSettlementCaptured = false;
         stage = AutomationStage.WaitForEvent;
         lastProgressAt = DateTime.UtcNow;
         targetSystem->InteractWithObject((GameObject*)target.Address, true);
         status = "已交互孤树无援，等待服务器事件";
     }
 }
+
+internal sealed record SoloTreeRoundCheck(
+    int Round, DateTimeOffset CheckedAt, uint? EntryBalance, int? BalanceBeforeSettlement,
+    uint? BalanceAfterSettlement, long ExpectedReward, bool RewardConfirmed,
+    int TreesCompleted, string? Failure,
+    DateTimeOffset? StartedAt, DateTimeOffset? CompleteSentAt,
+    double? DurationSeconds, int SwingActions, bool ReachedFinalStage, long? ActualReward,
+    DateTimeOffset? EventStartedAt, DateTimeOffset? FinalResultReceivedAt,
+    int MinimumRoundMilliseconds, int ActionIntervalMilliseconds);
