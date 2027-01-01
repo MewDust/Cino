@@ -17,6 +17,7 @@ public sealed record DraftPlan(DraftSkill Evidence, string DrawType, string Anch
     public Point? Offset { get; init; }
     public string? WaveGroup { get; init; }
     public uint[] SourceDataIds { get; init; } = [];
+    public string AnchorEvidence { get; init; } = "";
 }
 
 public sealed record DraftCode(string Source, string FileName, DraftPlan[] Plans, string[] Notes);
@@ -49,6 +50,7 @@ public static partial class KdyDraftGenerator
             "同组只展示当前最早结束的一波，同波次可同时显示；不把多波并集当成单次全场AOE。",
             "跨ID自动分组需重复的同类不同来源、有效且重叠的读条证据；取消读条不作为波次依据。",
             "OmenDelay保留原始字节供核对，不据未确认单位套用固定预兆延迟；不读取本机脚本补参数。",
+            "明确关联的实体出现、环境盘面显现及helper连线可提前显示本场范围候选；短读条接管，状态撤销或物件结束清图。",
             $"全场过滤：实心圆半径阈值 {Number(options.RaidwideRadiusThreshold)} 米；矩形、扇形、月环不按外半径直接过滤。",
         };
         if (session.Partial || options.MarkAsIncomplete) notes.Add("数据按不完整片段处理；未出现的前置事件、技能和阶段不会自动补齐。");
@@ -79,6 +81,7 @@ public static partial class KdyDraftGenerator
         L("    [UserSetting(\"启用已生成的基础范围（草稿候选）\")]");
         L("    public bool EnableRanges { get; set; } = true;"); L();
         AppendRuntimeFields(b,session,options);
+        AppendPreviewFields(b,session,options);
         L("    public void Init(ScriptAccessory accessory)"); L("    {"); L("        lock (_gate)"); L("        {");
         L("            _accessory = accessory;"); L("            _disposed = false;"); L("            _serial = 0;");
         L("            _active.Clear();"); L("            accessory.Method.RemoveDraw(\"^\" + Prefix + \".*\");");
@@ -87,6 +90,7 @@ public static partial class KdyDraftGenerator
         L("            if (_frameHandle.Length > 0) accessory.Method.UnregistFrameworkUpdateAction(_frameHandle);");
         L("            _lastNow = double.NaN;");
         L("            _draftClock = new(); _clockEpoch = 0;");
+        L("            ResetPreviewStateLocked();");
         L("            _frameHandle = accessory.Method.RegistFrameworkUpdateAction(UpdateDraftFrame, onMainThread: true, registrationKey: Prefix + \"Frame\");");
         L("        }"); L("    }");
         foreach (var plan in plans)
@@ -106,6 +110,7 @@ public static partial class KdyDraftGenerator
             L("    // 范围依据：" + Comment(a.Shape.Basis + "；" + a.Shape.Note));
             if (a.Shape.AngleBasis.Length > 0) L("    // 扇形全角度依据：" + Comment(a.Shape.AngleBasis));
             if (plan.RuleEvidence.Length > 0) L("    // 人工范围修订依据：" + Comment(plan.RuleEvidence));
+            if (plan.AnchorEvidence.Length > 0) L("    // 锚点依据：" + Comment(plan.AnchorEvidence));
             L($"    private const uint Action_{a.Id} = {a.Id}u; // 中文技能名：{Comment(name)}");
             if (plan.ExcludedAsRaidwide) { L("    // 单次全场AOE：按配置跳过绘制，仅保留ID和名称备注。"); continue; }
             if (s.Casts > 0)
@@ -214,6 +219,7 @@ public static partial class KdyDraftGenerator
         L(); L("    // 本片段出现的实体类型（DataId，不是角色实例ID）：");
         foreach (var n in session.NpcTypes) L($"    // DataId {n.DataId}（0x{n.DataId:X}）：{Comment(n.Name)}；{Comment(n.Kind)}");
         AppendRuntimeMethods(b,session,options);
+        AppendPreviewMethods(b);
         L();
         L("    private string BeginDrawLocked(ulong source, uint action, ScriptAccessory accessory)");
         L("    {"); L("        var key = (source, action);");
@@ -273,6 +279,7 @@ public static partial class KdyDraftGenerator
                 p.ExcludedAsRaidwide, lifetime = "读条结束", waves = p.Evidence.Windows, omenDelaysRaw = p.Evidence.OmenDelaysRaw,
                 observedEndToEffectMs = p.Evidence.EffectExtraMs }),
             eobjs = session.EObjs, statuses = session.Statuses, environments = session.Environments,
+            appearanceRanges=session.AppearanceRanges, environmentRanges=session.EnvironmentRanges, helpers=session.Helpers,
             options.RaidwideRadiusThreshold, options.RaidwideSkillFilter,
         }, JsonFormat.Pretty), new UTF8Encoding(false));
         var rulesPath = Path.Combine(folder, Path.GetFileNameWithoutExtension(code.FileName) + ".rules.json");
@@ -311,6 +318,18 @@ public static partial class KdyDraftGenerator
         var missing = new List<string>();
         if (skill.Casts == 0) missing.Add("未记录到该ID读条；需要查明前置信号、实际触发时机和持续时间。");
         var anchor = rule?.Anchor ?? (skill.Anchors.Length == 1 && skill.Anchors[0] != "Unknown" ? skill.Anchors[0] : "Unknown");
+        var anchorEvidence="";
+        if(rule?.Anchor==null && skill.Casts>0 && skill.ExplicitPlayerTargetCasts==skill.Casts && skill.Action.CastType is 2 or 7)
+        {
+            anchor="Target";
+            anchorEvidence="每次读条包均明确指定非自身玩家目标，按目标中心生成候选；不以滞后的对象位置把目标误判成固定地面。目标跟随/快照仍须按实际机制核对。";
+        }
+        else if(rule?.Anchor==null && anchor=="Unknown" && skill.Casts>0 && skill.CastPositionSamples==skill.Casts &&
+            skill.Anchors.All(a=>a is "Source" or "EffectPosition"))
+        {
+            anchor="EffectPosition";
+            anchorEvidence="全部读条均有明确包内位置；Source/EffectPosition混合样本按每次事件位置绘制，不因缓存位置滞后整项跳过。";
+        }
         var facingMode = rule?.FacingMode ?? (rule?.FollowOwnerRotation == true ? "Owner" : "Cast");
         if (anchor == "Unknown") missing.Add("范围锚点未知或本场样本不一致，需要确认来源中心/目标中心/地面落点。");
         var shapes = skill.Shapes.Length > 0 ? skill.Shapes : [skill.Action.Shape];
@@ -348,6 +367,7 @@ public static partial class KdyDraftGenerator
             FollowOwnerRotation = facingMode == "Owner", FacingMode = facingMode,
             RotationOffsetDegrees = rule?.RotationOffsetDegrees ?? 0, Offset = rule?.Offset, WaveGroup = rule?.WaveGroup,
             SourceDataIds = rule?.SourceDataIds is { Length: >0 } restriction ? restriction : skill.SourceDataIds.Where(x=>x>0).Distinct().Order().ToArray(),
+            AnchorEvidence=anchorEvidence,
             RuleEvidence = rule?.Evidence ?? "" };
     }
 

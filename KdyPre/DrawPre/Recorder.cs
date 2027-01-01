@@ -52,6 +52,14 @@ internal sealed class Recorder
     public int DraftEObjCount => draft.EObjCount;
     public int DraftMechanicCount => draft.MechanicCount;
     public EObjDraft[] EObjSnapshot() => draft.EObjSnapshot();
+    private long nextHelperSnapshot;
+    private HelperRoleSummary[] helperSnapshot=[];
+    public HelperRoleSummary[] HelperSnapshot()
+    {
+        if(Environment.TickCount64>=nextHelperSnapshot)
+        { nextHelperSnapshot=Environment.TickCount64+1000; helperSnapshot=draft.Snapshot(IsRecording).Helpers; }
+        return helperSnapshot;
+    }
     public DraftSession CreateDraftSnapshot()
     {
         Drain();
@@ -79,6 +87,7 @@ internal sealed class Recorder
         clock.Observe(stamp);
         label = sessionLabel; territory = territoryId(); sawReplay = stamp.InReplay;
         draft.Reset(label, territory);
+        nextHelperSnapshot=0; helperSnapshot=[];
         sequence = entityCounter = nextScan = processingFailures = 0;
         droppedStart = ingress.Dropped; failuresStart = nativeFailures;
         ingress.Activate(++sessionCounter);
@@ -147,6 +156,7 @@ internal sealed class Recorder
             Capabilities = new(capabilities), Skills = skills.Values.ToArray(),
             Entities = allEntities.Values.Select(privacy.ExportEntity).Where(e=>e!=null).Cast<EntityInfo>().ToArray(),
             EObjs = draftReport.EObjs, Statuses = draftReport.Statuses, Environments = draftReport.Environments,
+            Helpers = draftReport.Helpers, EnvironmentRanges=draftReport.EnvironmentRanges, AppearanceRanges=draftReport.AppearanceRanges,
         };
         Saves.Add((writer.DirectoryPath, writer.Complete(report)));
         writer = null;
@@ -167,6 +177,16 @@ internal sealed class Recorder
         var sid = Ids.Hex(r.Source);
         var tid = Ids.Valid(r.Target) ? Ids.Hex(r.Target) : null;
         latest.TryGetValue(sid, out var source);
+        EntityInfo MergeNative(EntityInfo native)
+        {
+            latest.TryGetValue(native.EntityId,out var cached);
+            var merged=native with { Key=cached?.Key??"",GameObjectId=cached?.GameObjectId,
+                Name=cached?.Name??"",NameId=cached?.NameId??0,Kind=cached?.Kind??"" };
+            latest[native.EntityId]=merged;
+            return merged;
+        }
+        if(r.SourceEntity!=null) source=MergeNative(r.SourceEntity);
+        if(r.TargetEntity!=null) MergeNative(r.TargetEntity);
         if (r.SourcePosition != null || r.SourceRotation != null || r.SourceHitbox != null || r.SourceKindRaw != null || r.SourceOwnerId != null)
             source = (source ?? new() { EntityId = sid }) with
             {
@@ -175,7 +195,7 @@ internal sealed class Recorder
                 HitboxRadius = r.SourceHitbox ?? source?.HitboxRadius,
                 KindRaw = r.SourceKindRaw ?? source?.KindRaw ?? 0,
                 OwnerId = r.SourceOwnerId ?? source?.OwnerId ?? 0,
-                Observation = r.Type == "ActionEffect" ? "原生技能效果回调来源快照" : "对象缓存+读条包朝向",
+                Observation = r.SourceEntity!=null ? "原生回调即时对象快照+包内朝向" : r.Type == "ActionEffect" ? "原生技能效果回调来源快照" : "对象缓存+读条包朝向",
                 ObservedUtc = r.Stamp.Utc, ObservedReplayMs = r.Stamp.ReplayMs,
             };
         if (r.Type is "StartCasting" or "ActionEffect")

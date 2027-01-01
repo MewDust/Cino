@@ -72,7 +72,7 @@ public static partial class KdyDraftGenerator
         b.AppendLine("    private readonly Dictionary<(ulong Source, uint Action), PendingAoe> _pending = new();");
         b.AppendLine("    private readonly Dictionary<ulong, string> _eobjDraws = new();");
         b.AppendLine("    private readonly HashSet<ulong> _endedEobjs = new();");
-        b.AppendLine("    private sealed class EObjSpec { public DrawTypeEnum Type; public Vector2 Scale; public float Inner; public float Radian; public byte[] States; public bool Spatial; }");
+        b.AppendLine("    private sealed class EObjSpec { public DrawTypeEnum Type { get; set; } public Vector2 Scale { get; set; } public float Inner { get; set; } public float Radian { get; set; } public byte[] States { get; set; } = Array.Empty<byte>(); public bool Spatial { get; set; } }");
         b.AppendLine("    private readonly Dictionary<uint, EObjSpec> _eobjSpecs = new()");
         b.AppendLine("    {");
         foreach(var ep in EObjPlans(session,options))
@@ -158,6 +158,7 @@ public static partial class KdyDraftGenerator
         {
             _clockEpoch = reading.Epoch;
             _pending.Clear(); _active.Clear(); _finished.Clear(); _eobjDraws.Clear(); _endedEobjs.Clear();
+            ResetPreviewStateLocked();
             _accessory?.Method.RemoveDraw("^" + Prefix + ".*");
         }
         return reading.TimeMs;
@@ -200,6 +201,8 @@ public static partial class KdyDraftGenerator
                 if (show && !p.Visible) { p.Send(Math.Max(1, (int)Math.Ceiling(p.End - now))); p.Visible = true; }
             }
             UpdateEObjRangesLocked(_accessory);
+            UpdateEnvironmentRangesLocked(_accessory);
+            UpdateAppearanceRangesLocked(_accessory);
         }
     }
 
@@ -252,6 +255,7 @@ public static partial class KdyDraftGenerator
         {
             if (_disposed) return;
             DraftNowMs();
+            HandoffPreviewLocked(ev.ActionId, ev.SourceId, accessory);
             foreach (var key in new List<(ulong Source, uint Action)>(_active.Keys))
                 if (key.Source == ev.SourceId && key.Action != ev.ActionId) ClearSkillLocked(key.Source, key.Action, accessory);
         }
@@ -262,6 +266,7 @@ public static partial class KdyDraftGenerator
     {
         lock (_gate)
         {
+            HandoffPreviewLocked(ev.ActionId,ev.SourceId,accessory);
             if (ev.ActionId > 0) ClearSkillLocked(ev.SourceId, ev.ActionId, accessory);
             else foreach (var key in new List<(ulong Source, uint Action)>(_active.Keys)) if (key.Source == ev.SourceId) ClearSkillLocked(key.Source, key.Action, accessory);
         }
@@ -272,6 +277,11 @@ public static partial class KdyDraftGenerator
     {
         lock (_gate)
         {
+            ClearPreviewLinksLocked(ev.SourceId,0,true);
+            HandoffPreviewLocked(0,ev.SourceId,accessory);
+            if (_appearanceDrawn.Remove(ev.SourceId,out var appearance)) accessory.Method.RemoveDraw("^" + appearance + "$" );
+            _appearanceEnded.Add(ev.SourceId);
+            UpdateEnvironmentRangesLocked(accessory);
             foreach (var key in new List<(ulong Source, uint Action)>(_active.Keys)) if (key.Source == ev.SourceId) ClearSkillLocked(key.Source, key.Action, accessory);
             _endedEobjs.Add(ev.SourceId); RemoveEObjLocked(ev.SourceId, accessory);
         }

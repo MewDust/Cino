@@ -30,6 +30,8 @@ internal sealed unsafe class NativeCapture : IDisposable
     {
         this.ingress = ingress;
         this.log = log;
+        Capabilities["Helper即时位置/目标快照"]=GameObjectManager.ObjectArrays.Addresses.GetObjectByEntityId.Value!=0
+            ? "已启用：读条/效果/ActorControl直接快照；缺失对象回退采样" : "不可用：对象查找未解析，回退对象表采样";
         Install(ref casts, "StartCasting", PacketDispatcher.Addresses.HandleActorCastPacket.Value, Cast);
         Install(ref effects, "ActionEffect", ActionEffectHandler.Addresses.Receive.Value, Effect);
         Install(ref controls, "TargetIcon/Tether/ActorControl", PacketDispatcher.Addresses.HandleActorControlPacket.Value, Control);
@@ -83,6 +85,7 @@ internal sealed unsafe class NativeCapture : IDisposable
                 Target = p.TargetEntityId, ActionId = p.ActionType == 1 ? p.SpellId : p.ActionId,
                 SpellId = p.SpellId, ActionType = p.ActionType,
                 CastSeconds = p.CastTime, OmenDelayRaw = p.OmenDelay, SourceRotation = DecodeRotation(p.RotationInt),
+                SourceEntity = Snapshot(source,stamp), TargetEntity = Snapshot(p.TargetEntityId,stamp),
                 EffectPosition = Point.Decode(p.PositionInt[0], p.PositionInt[1], p.PositionInt[2]),
             });
         });
@@ -95,8 +98,9 @@ internal sealed unsafe class NativeCapture : IDisposable
         Observe((session, stamp) =>
         {
             if (header == null) return;
-            if (caster != null && caster->ObjectKind == FFXIVClientStructs.FFXIV.Client.Game.Object.ObjectKind.Pc) return;
             var h = *header;
+            var nativeSource = Snapshot(source,stamp);
+            if(nativeSource?.KindRaw==1 || (nativeSource==null && caster!=null && caster->ObjectKind==ObjectKind.Pc)) return;
             // An unexpected count is an ABI/layout failure; never silently truncate the recording.
             if (h.NumTargets > 32) throw new InvalidDataException($"Unexpected target count {h.NumTargets}");
             var list = new List<TargetEffect>(h.NumTargets);
@@ -113,11 +117,12 @@ internal sealed unsafe class NativeCapture : IDisposable
                 SessionId = session, Stamp = stamp, Type = "ActionEffect", Source = source,
                 Target = h.AnimationTargetId.Id, ActionId = h.ActionId, SpellId = h.SpellId,
                 ActionType = h.ActionType, GlobalSequence = h.GlobalSequence,
-                SourcePosition = caster == null ? null : Point.From(caster->Position),
-                SourceRotation = caster == null ? null : caster->Rotation,
-                SourceHitbox = caster == null ? null : caster->HitboxRadius,
-                SourceKindRaw = caster == null ? null : (byte)caster->ObjectKind,
-                SourceOwnerId = caster == null ? null : caster->OwnerId,
+                SourceEntity = nativeSource, TargetEntity = Snapshot(h.AnimationTargetId.Id,stamp),
+                SourcePosition = nativeSource?.Position ?? (caster == null ? null : Point.From(caster->Position)),
+                SourceRotation = DecodeRotation(h.RotationInt),
+                SourceHitbox = nativeSource?.HitboxRadius ?? (caster == null ? null : caster->HitboxRadius),
+                SourceKindRaw = nativeSource?.KindRaw ?? (caster == null ? null : (byte)caster->ObjectKind),
+                SourceOwnerId = nativeSource?.OwnerId ?? (caster == null ? null : caster->OwnerId),
                 EffectPosition = position == null ? null : Point.From(*position), Targets = list,
             });
         });
@@ -130,9 +135,24 @@ internal sealed unsafe class NativeCapture : IDisposable
         Observe((session, stamp) => ingress.Add(new()
         {
             SessionId = session, Stamp = stamp, Type = "ActorControl", Source = source, Target = target.Id,
+            SourceEntity = Snapshot(source,stamp), TargetEntity = Snapshot(category==35 ? p3 : target.Id,stamp),
             Category = category, Parameters = [p1, p2, p3, p4, p5, p6, p7, p8], NativeIsRecorded = recorded,
         }));
         controls!.Original(source, category, p1, p2, p3, p4, p5, p6, p7, p8, target, recorded);
+    }
+
+    private static EntityInfo? Snapshot(ulong id,ClockStamp stamp)
+    {
+        if(!Ids.Valid(id) || id>uint.MaxValue || GameObjectManager.ObjectArrays.Addresses.GetObjectByEntityId.Value==0) return null;
+        var manager=GameObjectManager.StaticAddressPointers.pInstance;
+        if(manager==null) return null;
+        var obj=manager->Objects.GetObjectByEntityId((uint)id);
+        if(obj==null || obj->EntityId!=(uint)id) return null;
+        return new() { EntityId=Ids.Hex(id),DataId=obj->BaseId,KindRaw=(byte)obj->ObjectKind,
+            OwnerId=obj->OwnerId,ObjectIndex=obj->ObjectIndex,Position=Point.From(obj->Position),
+            Rotation=obj->Rotation,HitboxRadius=obj->HitboxRadius,Observation="原生事件回调即时对象快照",
+            Targetable=obj->GetIsTargetable(),
+            ObservedUtc=stamp.Utc,ObservedReplayMs=stamp.ReplayMs };
     }
 
     private void Npc(uint source, SpawnNpcPacket* packet)

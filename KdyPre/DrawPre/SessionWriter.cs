@@ -8,7 +8,7 @@ namespace DrawPre;
 public sealed record SessionReport
 {
     public int SchemaVersion { get; init; } = 5;
-    public string PluginVersion { get; init; } = "0.1.0.9";
+    public string PluginVersion { get; init; } = "0.1.0.10";
     public string PlayerDataPolicy { get; init; } = "玩家侧不记录技能及独立实体/位置事件，只保留匿名点名、连线、状态/Buff；怪物技能目标列表、附带实体快照和原始参数中的玩家引用原样保留。";
     public string Label { get; init; } = "";
     public required ClockStamp Start { get; init; }
@@ -26,6 +26,9 @@ public sealed record SessionReport
     public EObjDraft[] EObjs { get; init; } = [];
     public DraftStatus[] Statuses { get; init; } = [];
     public DraftEnvironment[] Environments { get; init; } = [];
+    public HelperRoleSummary[] Helpers { get; init; } = [];
+    public EnvironmentRangeLayout[] EnvironmentRanges { get; init; } = [];
+    public AppearanceRange[] AppearanceRanges { get; init; } = [];
     public string[] Notes { get; init; } =
     [
         "技能记录已排除玩家及其所有物释放的技能、Action表标记的玩家技能和普通攻击；过滤同时作用于时间线及技能汇总。",
@@ -37,7 +40,8 @@ public sealed record SessionReport
         "OmenDelayRaw是读条包原始字节，不把未经确认的单位或参考脚本固定时间写成实际预兆延迟。",
         "实体移动/状态/已有连线按框架采样；短于采样间隔的变化可能漏过。生成包独立记录。",
         "头标 Id 保留原始值，不按首个头标自动归一化。ActorControl 原始参数也保留。",
-        "Source/Target 来自最近对象表快照；ActionEffect 来源位置可由原生回调即时快照覆盖。",
+        "Source/Target优先使用原生读条/效果/ActorControl即时对象快照；对象未找到时回退采样。效果朝向优先保留包内RotationInt，避免回调对象朝向滞后。",
+        "Helpers汇总按DataId列出直接技能来源、出现范围及环境交换连线候选和证据；helpers.csv不按名称猜作用，预加载实体不等于已激活。",
         "EffectPosition 可能为占位坐标，不能无条件当成 AOE 中心。",
         "使用当前客户端表解释回放，不保证跨版本技能数据一致。",
         "开始记录前已发生的头标等瞬时事件无法追溯；回跳会建立新分段。",
@@ -103,6 +107,10 @@ public sealed class SessionWriter
                         stat.TargetEntries, stat.FirstMs, stat.LastMs, string.Join(";", stat.SourceIds), s.Basis, s.Note);
                 }
                 using var mechanisms = Csv("mechanics.csv");
+                using var helperCsv=Csv("helpers.csv");
+                CsvLine(helperCsv,"DataId","名称","作用/候选","直接来源技能ID","前置信号连线ID","对应范围技能ID","关联样本","依据");
+                foreach(var helper in report.Helpers) CsvLine(helperCsv,helper.DataId,helper.Name,string.Join(";",helper.Roles),
+                    string.Join(";",helper.ActionIds),string.Join(";",helper.TetherIds),string.Join(";",helper.RelatedRangeIds),helper.RelationSamples,helper.Evidence);
                 CsvLine(mechanisms,"类型","数字ID/Index","中文名","KDY事件","KDY条件","增加/次数","刷新","移除","剩余秒数采样","Param/原生参数","首次ElapsedMs","末次ElapsedMs");
                 foreach (var st in report.Statuses)
                     CsvLine(mechanisms,"Buff",st.Id,st.NameZh,"StatusAdd/StatusRemove",$"StatusID:{st.Id}",st.Adds,st.Refreshes,st.Removes,

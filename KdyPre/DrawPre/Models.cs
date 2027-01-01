@@ -98,6 +98,8 @@ public sealed record ActionInfo
 public sealed record TargetEffect(string TargetId, string[] EffectsRawHex);
 public sealed record RawObservation
 {
+    public EntityInfo? SourceEntity { get; init; }
+    public EntityInfo? TargetEntity { get; init; }
     public long SessionId { get; init; }
     public required ClockStamp Stamp { get; init; }
     public required string Type { get; init; }

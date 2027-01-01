@@ -62,6 +62,7 @@ internal sealed class MainWindow(Recorder recorder, NativeCapture native, Config
                 if (ImGui.BeginTabItem("时间线")) { Events(false); ImGui.EndTabItem(); }
                 if (ImGui.BeginTabItem("KDY草稿")) { Draft(); ImGui.EndTabItem(); }
                 if (ImGui.BeginTabItem("EObj范围")) { EObjs(); ImGui.EndTabItem(); }
+                if (ImGui.BeginTabItem("Helper作用")) { Helpers(); ImGui.EndTabItem(); }
                 if (ImGui.BeginTabItem("设置")) { Settings(); ImGui.EndTabItem(); }
                 if (ImGui.BeginTabItem("接口"))
                 {
@@ -170,6 +171,7 @@ internal sealed class MainWindow(Recorder recorder, NativeCapture native, Config
         ImGui.TextDisabled("生成时附带.rules.json模板。填写月环内径/角度/锚点及依据、设enabled=true后，可在此选入重新生成。");
         ImGui.Checkbox("标记为不完整片段", ref draftFragment);
         ImGui.Checkbox("按波次依次显示，同一波一起显示", ref draftSequential);
+        ImGui.TextDisabled("明确关联的实体出现、盘面显现或交换helper可提前绘制；短读条接管。未见过的状态/连线组合保留待补。");
         ImGui.SetNextItemWidth(160);
         if (ImGui.InputFloat("单次全场实心圆半径阈值（米，0关闭）", ref draftRaidwideRadius)) draftRaidwideRadius = Math.Max(0,draftRaidwideRadius);
         ImGui.SetNextItemWidth(620);
@@ -203,6 +205,20 @@ internal sealed class MainWindow(Recorder recorder, NativeCapture native, Config
     }
 
     private bool Match(string text) => search.Length == 0 || text.Contains(search, StringComparison.OrdinalIgnoreCase);
+    private void Helpers()
+    {
+        ImGui.TextWrapped("按本场事件关联helper的作用、技能、连线及对应范围；未知作用保留待关联。预先加载不等于机制已经激活，空间邻近不等于因果。完整依据保存于helpers.csv和session.json。");
+        if(!ImGui.BeginTable("helpers",5,ImGuiTableFlags.Borders|ImGuiTableFlags.RowBg|ImGuiTableFlags.ScrollY|ImGuiTableFlags.Resizable,new Vector2(0,360))) return;
+        foreach(var title in new[]{"DataId / 名称","作用 / 候选","技能ID","连线 / 对应范围","依据"}) ImGui.TableSetupColumn(title);
+        ImGui.TableHeadersRow();
+        foreach(var helper in recorder.HelperSnapshot())
+        {
+            ImGui.TableNextRow(); Cell($"{helper.DataId} / {helper.Name}"); Cell(string.Join(";",helper.Roles));
+            Cell(string.Join(",",helper.ActionIds)); Cell($"{string.Join(",",helper.TetherIds)} → {string.Join(",",helper.RelatedRangeIds)}");
+            ImGui.TableNextColumn(); if(ImGui.SmallButton($"查看##helper{helper.DataId}")) selected=JsonSerializer.Serialize(helper,JsonFormat.Pretty);
+        }
+        ImGui.EndTable();
+    }
     private static void Cell(string value) { ImGui.TableNextColumn(); ImGui.TextUnformatted(value); }
     private static string Number(float? n) => n?.ToString("0.###", CultureInfo.InvariantCulture) ?? "—";
     private static string Candidates(HashSet<float> values, float? fallback)

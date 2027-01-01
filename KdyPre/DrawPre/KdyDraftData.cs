@@ -42,6 +42,8 @@ public sealed record DraftSkill
     public uint[] Territories { get; init; } = [];
     public DraftCastWindow[] Windows { get; init; } = [];
     public byte[] OmenDelaysRaw { get; init; } = [];
+    public int CastPositionSamples { get; init; }
+    public int ExplicitPlayerTargetCasts { get; init; }
 }
 
 public sealed record DraftSession(string Label, uint[] Territories, DraftSkill[] Skills,
@@ -50,6 +52,9 @@ public sealed record DraftSession(string Label, uint[] Territories, DraftSkill[]
     public EObjDraft[] EObjs { get; init; } = [];
     public DraftStatus[] Statuses { get; init; } = [];
     public DraftEnvironment[] Environments { get; init; } = [];
+    public EnvironmentRangeLayout[] EnvironmentRanges { get; init; } = [];
+    public AppearanceRange[] AppearanceRanges { get; init; } = [];
+    public HelperRoleSummary[] Helpers { get; init; } = [];
 }
 
 // Bounded evidence per skill is kept for the entire session, independently of the recent-event UI.
@@ -65,6 +70,7 @@ public sealed class KdyDraftCapture
         public HashSet<uint> DataIds = [], Territories = [];
         public List<DraftCastWindow> Windows = [];
         public HashSet<byte> OmenDelaysRaw = [];
+        public int CastPositionSamples, ExplicitPlayerTargetCasts;
     }
     private readonly Dictionary<uint, Skill> skills = [];
     private readonly Dictionary<string, EntityInfo> actors = [];
@@ -77,6 +83,7 @@ public sealed class KdyDraftCapture
     private uint initialTerritory;
     private readonly EObjRangeTracker eobjs = new();
     private readonly MechanicCapture mechanics = new();
+    private readonly RangeAssociationCapture associations = new();
     public int SkillCount => skills.Count;
     public int EObjCount => eobjs.TypeCount;
     public int MechanicCount => mechanics.Count;
@@ -88,6 +95,7 @@ public sealed class KdyDraftCapture
         skills.Clear(); actors.Clear(); npcTypes.Clear(); casts.Clear(); markers.Clear(); tethers.Clear(); notes.Clear();
         eobjs.Reset();
         mechanics.Reset();
+        associations.Reset();
     }
 
     public EObjRangeEvidence[] Observe(TimelineEvent e)
@@ -97,6 +105,7 @@ public sealed class KdyDraftCapture
             e = e with { Action = OmenGeometry.Complete(original) };
         eobjs.ObserveEntity(e);
         mechanics.Observe(e);
+        associations.Signal(e);
         if (e.Type == "SessionStart" && !string.IsNullOrWhiteSpace(e.Note)) label = e.Note;
         foreach (var entity in new[] { e.Entity, e.Source, e.Target })
         {
@@ -128,6 +137,7 @@ public sealed class KdyDraftCapture
         if (e.Type.StartsWith("Tether", StringComparison.Ordinal) && e.Id.HasValue) tethers.Add(e.Id.Value);
         if (e.Type is not ("StartCasting" or "ActionEffect") || e.Action is not { ActionType: 1 } action) return [];
         if (e.SourceIsPlayer || action.IsPlayerAction || action.IsAutoAttack || IsNormalAttack(action) || IsPlayerOwned(e.SourceId, e.Source)) return [];
+        associations.Cast(e);
         if (!skills.TryGetValue(action.Id, out var skill)) skills[action.Id] = skill = new(action);
         if (action.Found) skill.Action = action;
         if (e.TerritoryId > 0) skill.Territories.Add(e.TerritoryId);
@@ -136,6 +146,8 @@ public sealed class KdyDraftCapture
         if (e.Type == "StartCasting")
         {
             skill.Casts++;
+            if(e.EffectPosition is {} point && float.IsFinite(point.X) && float.IsFinite(point.Y) && float.IsFinite(point.Z) && point.Vector.LengthSquared()>=.01f) skill.CastPositionSamples++;
+            if(Ids.Valid(Ids.Parse(e.TargetId??"")) && e.SourceId!=e.TargetId && (e.TargetIsPlayer || e.Target?.KindRaw==1)) skill.ExplicitPlayerTargetCasts++;
             if (e.OmenDelayRaw.HasValue) skill.OmenDelaysRaw.Add(e.OmenDelayRaw.Value);
             if (e.CastSeconds is > 0 and <= 600 && float.IsFinite(e.CastSeconds.Value)) skill.Durations.Add(e.CastSeconds.Value);
             skill.Anchors.Add(Anchor(e));
@@ -177,13 +189,19 @@ public sealed class KdyDraftCapture
             SourceDataIds = s.DataIds.Order().ToArray(), Territories = s.Territories.Order().ToArray(),
             Windows = s.Windows.ToArray(),
             OmenDelaysRaw = s.OmenDelaysRaw.Order().ToArray(),
+            CastPositionSamples=s.CastPositionSamples, ExplicitPlayerTargetCasts=s.ExplicitPlayerTargetCasts,
         }).ToArray();
         var territories = rows.SelectMany(s => s.Territories).Where(t => t > 0).Distinct().Order().ToArray();
         if (territories.Length == 0 && initialTerritory > 0) territories = [initialTerritory];
         if (mechanics.Truncated) notes.Add("机制汇总达到上限；完整事件仍以events.jsonl为准。");
+        if (associations.Truncated) notes.Add("出现/环境与范围关联样本达到上限，提前范围仅基于已保留样本。");
+        var entities=npcTypes.Values.Where(n => !IsPlayerOwned(n.EntityId,n)).OrderBy(n => n.DataId).ToArray();
+        var environmentRanges=associations.Environments(); var appearanceRanges=associations.Appearances();
         return new(label, territories, rows, markers.Order().ToArray(), tethers.Order().ToArray(),
-            npcTypes.Values.Where(n => !IsPlayerOwned(n.EntityId,n)).OrderBy(n => n.DataId).ToArray(), partial, notes.ToArray())
-        { EObjs = eobjs.Snapshot(), Statuses = mechanics.Statuses(), Environments = mechanics.Environments() };
+            entities, partial, notes.ToArray())
+        { EObjs = eobjs.Snapshot(), Statuses = mechanics.Statuses(), Environments = mechanics.Environments(),
+            EnvironmentRanges=environmentRanges,AppearanceRanges=appearanceRanges,
+            Helpers=HelperRoles.Build(entities,rows,environmentRanges,appearanceRanges) };
     }
 
     public static bool Matches(ActionInfo action, string filter)
