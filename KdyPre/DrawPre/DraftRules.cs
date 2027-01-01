@@ -21,6 +21,13 @@ public sealed record DraftSkillRule
     public float RotationOffsetDegrees { get; init; }
     public Point? Offset { get; init; }
     public string? WaveGroup { get; init; }
+    // A final, explicitly evidenced danger envelope may replace a smaller
+    // client-table base size. It is drawn at cast start, without simulating growth.
+    public bool MaximumEnvelope { get; init; }
+    // Start this range late in its cast; independent helper instances may overlap.
+    public int WarningDelayMs { get; init; }
+    public int? WarningDurationMs { get; init; }
+    public bool ConcurrentRanges { get; init; }
     public uint[] SourceDataIds { get; init; } = [];
     public string Evidence { get; init; } = "";
 }
@@ -59,6 +66,15 @@ public static class DraftRules
             if (!float.IsFinite(rule.RotationOffsetDegrees) || MathF.Abs(rule.RotationOffsetDegrees) > 3600) throw new InvalidDataException($"技能{rule.ActionId}的旋转偏移无效。");
             if (rule.Offset is {} offset && (!float.IsFinite(offset.X) || !float.IsFinite(offset.Y) || !float.IsFinite(offset.Z))) throw new InvalidDataException($"技能{rule.ActionId}的位置偏移无效。");
             if (rule.WaveGroup?.Length > 80) throw new InvalidDataException($"技能{rule.ActionId}的waveGroup过长。");
+            if (rule.WarningDelayMs is < 0 or > 600000) throw new InvalidDataException($"技能{rule.ActionId}的warningDelayMs必须在0到600000之间。");
+            if (rule.WarningDurationMs is <= 0 or > 600000) throw new InvalidDataException($"技能{rule.ActionId}的warningDurationMs必须在1到600000之间。");
+            if (rule.WarningDurationMs.HasValue && (long)rule.WarningDelayMs + rule.WarningDurationMs.Value > 1200000)
+                throw new InvalidDataException($"技能{rule.ActionId}的预警起始与寿命总和过长。");
+            if (rule.MaximumEnvelope && (rule.Shape is null or "Unknown" ||
+                (rule.Shape == "Circle" && rule.Radius is not > 0) ||
+                (rule.Shape == "Fan" && rule.Radius is not > 0) ||
+                (rule.Shape == "Rect" && (rule.Length is not > 0 || rule.Width is not > 0))))
+                throw new InvalidDataException($"技能{rule.ActionId}启用maximumEnvelope时必须提供有依据的完整最大形状尺寸。");
             if (rule.SourceDataIds == null || rule.SourceDataIds.Any(id => id == 0)) throw new InvalidDataException($"技能{rule.ActionId}的sourceDataIds无效。");
         }
         return options with { SkillRules = rules };

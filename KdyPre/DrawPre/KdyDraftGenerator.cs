@@ -16,6 +16,10 @@ public sealed record DraftPlan(DraftSkill Evidence, string DrawType, string Anch
     public float RotationOffsetDegrees { get; init; }
     public Point? Offset { get; init; }
     public string? WaveGroup { get; init; }
+    public bool MaximumEnvelope { get; init; }
+    public int WarningDelayMs { get; init; }
+    public int? WarningDurationMs { get; init; }
+    public bool ConcurrentRanges { get; init; }
     public uint[] SourceDataIds { get; init; } = [];
     public string AnchorEvidence { get; init; } = "";
 }
@@ -50,6 +54,7 @@ public static partial class KdyDraftGenerator
             "无独立读条的技能默认保留TODO；同实例、固定原点、稳定步进/间隔及方向头标共同证明的连续旋转可按前一轮结算预警下一轮。",
             "普通AOE到读条结束即销毁，不叠加效果包延迟；取消读条、来源移除和重置也清图。",
             "同组只展示当前最早结束的一波，同波次可同时显示；不把多波并集当成单次全场AOE。",
+            "机制范围修订可声明证据支持的最终最大危险包络（起手即绘制，不模拟范围增长），也可设置每个helper的后段预警延迟、寿命和允许重叠策略。",
             "已确认的步进地火例外：从本次读条起点和朝向提前显示整条已观测路径；每次实际判定只清理该来源的对应一格，不套普通分波隐藏后续落点。",
             "跨ID自动分组需重复的同类不同来源、有效且重叠的读条证据；取消读条不作为波次依据。",
             "OmenDelay保留原始字节供核对，不据未确认单位套用固定预兆延迟；不读取本机脚本补参数。",
@@ -135,6 +140,10 @@ public static partial class KdyDraftGenerator
                     L($"        // 推定锚点：{AnchorName(plan.Anchor)}；不写死本次录像坐标或角色实体ID。");
                     L($"        // 本场读条秒数：{string.Join(", ", s.CastSeconds.Select(Number))}；读条结束即销毁，不延长到伤害包到达。");
                     L($"        // 波次候选组：{waveGroups[a.Id]}；同组只显示当前波，具体机制分组可继续编辑。");
+                    if (plan.MaximumEnvelope) L($"        // 最大危险包络：按有依据的最终{plan.DrawType}尺寸从起手显示，不模拟中间扩张。修订依据：{Comment(plan.RuleEvidence)}");
+                    if (plan.WarningDelayMs > 0 || plan.WarningDurationMs.HasValue)
+                        L($"        // 预警时间窗：读条后延迟{plan.WarningDelayMs}ms，活动{(plan.WarningDurationMs.HasValue ? plan.WarningDurationMs.Value.ToString(CultureInfo.InvariantCulture) : "至本次读条截止")}ms。");
+                    if (plan.ConcurrentRanges) L("        // 多个helper按来源分别计时，允许危险预警窗口重叠，不进入互斥分波隐藏。");
                     L("        lock (_gate)"); L("        {");
                     L("            if (_disposed || !EnableRanges || ev.SourceId == 0) return;");
                     L("            var now = DraftNowMs(); // 跳转先清理旧代次，再建立本次读条。");
@@ -188,7 +197,11 @@ public static partial class KdyDraftGenerator
                     L("            dp.Delay = 0;");
                     L("            dp.DestoryAt = int.MaxValue; // 实际寿命由机制时钟逐帧结束，避免回放暂停/慢放时提前消失。");
                     var groupCode=Literal(waveGroups[a.Id])+(waveGroups[a.Id].StartsWith("Manual_",StringComparison.Ordinal) ? "" : " + \"_Data_\" + SourceTypeKey(ev, accessory)");
-                    L($"            QueueAoeLocked(ev.SourceId, Action_{a.Id}, {groupCode}, now, duration, remaining =>");
+                    if (plan.ConcurrentRanges) groupCode = $"\"Manual_Concurrent_{a.Id}_\" + ev.SourceId.ToString(\"X\") + \"_\" + _serial.ToString(CultureInfo.InvariantCulture)";
+                    var warningDurationCode = plan.WarningDurationMs.HasValue
+                        ? plan.WarningDurationMs.Value.ToString(CultureInfo.InvariantCulture)
+                        : $"Math.Max(1, duration - {plan.WarningDelayMs})";
+                    L($"            QueueAoeLocked(ev.SourceId, Action_{a.Id}, {groupCode}, now, {warningDurationCode}, {plan.WarningDelayMs}, remaining =>");
                     L("            {");
                     L("                dp.DestoryAt = int.MaxValue; // 队列仍按本次读条截止时间销毁，后一波不重置持续时间。");
                     if(correctedFacing)L("                dp.Rotation = ResolveCastFacing(ev.SourceId, ev.SourceRotation);");
@@ -300,7 +313,8 @@ public static partial class KdyDraftGenerator
             code.Notes, skills = code.Plans.Select(p => new { numericSkillId = p.Evidence.Action.Id,
                 textSkillId = Name(p.Evidence.Action), generatedDrawing = p.HasDrawing||sequenceIds.Contains(p.Evidence.Action.Id), directCastDrawing=p.HasDrawing, sequenceDrawing=sequenceIds.Contains(p.Evidence.Action.Id), p.DrawType, p.Anchor,
                 p.Length, p.Width, p.Radius, p.InnerRadius, p.AngleDegrees, p.FallbackDurationMs, p.ExtraDurationMs, p.Missing,
-                p.SnapshotPosition, p.FollowOwnerRotation, p.FacingMode, p.RotationOffsetDegrees, p.Offset, p.WaveGroup, p.SourceDataIds, p.RuleEvidence,
+                p.SnapshotPosition, p.FollowOwnerRotation, p.FacingMode, p.RotationOffsetDegrees, p.Offset, p.WaveGroup,
+                p.MaximumEnvelope, p.WarningDelayMs, p.WarningDurationMs, p.ConcurrentRanges, p.SourceDataIds, p.RuleEvidence,
                 clientCastType = p.Evidence.Action.CastType, clientEffectRange = p.Evidence.Action.EffectRangeRaw,
                 clientXAxisModifier = p.Evidence.Action.XAxisModifierRaw,
                 angleBasis = p.Evidence.Action.Shape.AngleBasis, angleConflict = p.Evidence.Action.Shape.AngleConflict,
@@ -326,6 +340,8 @@ public static partial class KdyDraftGenerator
             Anchor = p.Anchor == "Unknown" ? null : p.Anchor, Evidence = "",
             FacingMode = p.FacingMode, RotationOffsetDegrees = p.RotationOffsetDegrees, Offset = p.Offset,
             SnapshotPosition = p.SnapshotPosition, WaveGroup = p.WaveGroup,
+            MaximumEnvelope = p.MaximumEnvelope, WarningDelayMs = p.WarningDelayMs,
+            WarningDurationMs = p.WarningDurationMs, ConcurrentRanges = p.ConcurrentRanges,
             SourceDataIds = p.SourceDataIds,
         }), JsonFormat.Pretty), new UTF8Encoding(false));
         return new(path, details, code.Plans.Length, code.Plans.Where(p=>p.HasDrawing).Select(p=>p.Evidence.Action.Id).Concat(sequenceIds).Distinct().Count());
@@ -399,6 +415,8 @@ public static partial class KdyDraftGenerator
         { ExcludedAsRaidwide = raidwide, SnapshotPosition = rule?.SnapshotPosition ?? false,
             FollowOwnerRotation = facingMode == "Owner", FacingMode = facingMode,
             RotationOffsetDegrees = rule?.RotationOffsetDegrees ?? 0, Offset = rule?.Offset, WaveGroup = rule?.WaveGroup,
+            MaximumEnvelope = rule?.MaximumEnvelope ?? false, WarningDelayMs = rule?.WarningDelayMs ?? 0,
+            WarningDurationMs = rule?.WarningDurationMs, ConcurrentRanges = rule?.ConcurrentRanges ?? false,
             SourceDataIds = rule?.SourceDataIds is { Length: >0 } restriction ? restriction : skill.SourceDataIds.Where(x=>x>0).Distinct().Order().ToArray(),
             AnchorEvidence=anchorEvidence,
             RuleEvidence = rule?.Evidence ?? "" };

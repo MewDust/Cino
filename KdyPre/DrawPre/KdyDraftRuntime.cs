@@ -68,7 +68,7 @@ public static partial class KdyDraftGenerator
         b.AppendLine("    private double _lastNow = double.NaN;");
         b.AppendLine("    private ReplayTimebase _draftClock = new();");
         b.AppendLine("    private int _clockEpoch;");
-        b.AppendLine("    private sealed class PendingAoe { public string Name; public string BaseGroup; public string Group; public double BatchStart; public double End; public Action<int> Send; public bool Visible; public Func<float> Facing; public float LastFacing; }");
+        b.AppendLine("    private sealed class PendingAoe { public string Name; public string BaseGroup; public string Group; public double BatchStart; public double Start; public double End; public Action<int> Send; public bool Visible; public Func<float> Facing; public float LastFacing; }");
         b.AppendLine("    private readonly Dictionary<(ulong Source, uint Action), PendingAoe> _pending = new();");
         b.AppendLine("    private readonly Dictionary<ulong, string> _eobjDraws = new();");
         b.AppendLine("    private readonly HashSet<ulong> _endedEobjs = new();");
@@ -166,7 +166,7 @@ public static partial class KdyDraftGenerator
         return reading.TimeMs;
     }
 
-    private void QueueAoeLocked(ulong source, uint action, string group, double now, int duration, Action<int> send, Func<float> facing = null)
+    private void QueueAoeLocked(ulong source, uint action, string group, double now, int duration, int startDelay, Action<int> send, Func<float> facing = null)
     {
         var cohort = group.StartsWith("Manual_", StringComparison.Ordinal) ? group : "";
         var earliestStart = double.PositiveInfinity;
@@ -176,7 +176,8 @@ public static partial class KdyDraftGenerator
                 { earliestStart = item.BatchStart; cohort = item.Group; }
         if (cohort.Length == 0) cohort = group + "_Batch_" + _serial;
         _pending[(source, action)] = new PendingAoe { Name = _active[(source, action)], BaseGroup = group, Group = cohort,
-            BatchStart = double.IsPositiveInfinity(earliestStart) ? now : earliestStart, End = now + duration, Send = send, Facing = facing };
+            BatchStart = double.IsPositiveInfinity(earliestStart) ? now : earliestStart, Start = now + Math.Max(0, startDelay),
+            End = now + Math.Max(0, startDelay) + Math.Max(1, duration), Send = send, Facing = facing };
     }
 
     private void UpdateDraftFrame()
@@ -200,7 +201,7 @@ public static partial class KdyDraftGenerator
                 if (!earliest.TryGetValue(p.Group, out var end) || p.End < end) earliest[p.Group] = p.End;
             foreach (var p in _pending.Values)
             {
-                var show = EnableRanges && (!SequentialRanges || p.End <= earliest[p.Group] + Math.Max(0, WaveToleranceMs));
+                var show = EnableRanges && now >= p.Start && (!SequentialRanges || p.End <= earliest[p.Group] + Math.Max(0, WaveToleranceMs));
                 if (!show && p.Visible) { _accessory.Method.RemoveDraw("^" + p.Name + "$"); p.Visible = false; }
                 if (show && (!p.Visible || (p.Facing != null && Math.Abs(RotationDelta(p.Facing()-p.LastFacing))>.001f)))
                 { if(p.Visible)_accessory.Method.RemoveDraw("^"+p.Name+"$");p.Send(Math.Max(1, (int)Math.Ceiling(p.End - now))); p.Visible = true; if(p.Facing!=null)p.LastFacing=p.Facing(); }
