@@ -13,6 +13,7 @@ foreach ($drawPreFile in @('DrawPre.dll', 'DrawPre.json', 'DrawPre.deps.json', '
     Copy-Item -LiteralPath (Join-Path $drawPreBuild $drawPreFile) -Destination $drawPreStage -Force
 }
 Copy-Item -LiteralPath (Join-Path $drawPreProject 'README.md') -Destination $drawPreStage -Force
+Copy-Item -LiteralPath (Join-Path $drawPreProject 'KDY适配记录.md') -Destination $drawPreStage -Force
 $drawPreVersion = (Get-Content -LiteralPath (Join-Path $drawPreBuild 'DrawPre.json') -Raw | ConvertFrom-Json).AssemblyVersion
 $drawPreZip = Join-Path $drawPreDist "DrawPre-$drawPreVersion.zip"
 Compress-Archive -Path (Join-Path $drawPreStage '*') -DestinationPath $drawPreZip -Force

@@ -7,8 +7,8 @@ namespace DrawPre;
 
 public sealed record SessionReport
 {
-    public int SchemaVersion { get; init; } = 3;
-    public string PluginVersion { get; init; } = "0.1.0.6";
+    public int SchemaVersion { get; init; } = 4;
+    public string PluginVersion { get; init; } = "0.1.0.7";
     public string PlayerDataPolicy { get; init; } = "玩家侧不记录技能及独立实体/位置事件，只保留匿名点名、连线、状态/Buff；怪物技能目标列表、附带实体快照和原始参数中的玩家引用原样保留。";
     public string Label { get; init; } = "";
     public required ClockStamp Start { get; init; }
@@ -24,6 +24,8 @@ public sealed record SessionReport
     public SkillSummary[] Skills { get; init; } = [];
     public EntityInfo[] Entities { get; init; } = [];
     public EObjDraft[] EObjs { get; init; } = [];
+    public DraftStatus[] Statuses { get; init; } = [];
+    public DraftEnvironment[] Environments { get; init; } = [];
     public string[] Notes { get; init; } =
     [
         "技能记录已排除玩家及其所有物释放的技能、Action表标记的玩家技能和普通攻击；过滤同时作用于时间线及技能汇总。",
@@ -99,6 +101,14 @@ public sealed class SessionWriter
                         a.OmenAltId, a.OmenAltPath, a.OmenAltAllyPath, stat.Casts, stat.EffectPackets,
                         stat.TargetEntries, stat.FirstMs, stat.LastMs, string.Join(";", stat.SourceIds), s.Basis, s.Note);
                 }
+                using var mechanisms = Csv("mechanics.csv");
+                CsvLine(mechanisms,"类型","数字ID/Index","中文名","KDY事件","KDY条件","增加/次数","刷新","移除","剩余秒数采样","Param/原生参数","首次ElapsedMs","末次ElapsedMs");
+                foreach (var st in report.Statuses)
+                    CsvLine(mechanisms,"Buff",st.Id,st.NameZh,"StatusAdd/StatusRemove",$"StatusID:{st.Id}",st.Adds,st.Refreshes,st.Removes,
+                        string.Join(";",st.RemainingSeconds),string.Join(";",st.Params),st.FirstElapsedMs,st.LastElapsedMs);
+                foreach (var en in report.Environments)
+                    CsvLine(mechanisms,"EnvControl",en.Data.Index,"","EnvControl",$"Index:{en.Data.Index}",en.Count,null,null,null,
+                        JsonSerializer.Serialize(en.Data,JsonFormat.Compact),en.FirstElapsedMs,en.LastElapsedMs);
                 // Keep a conspicuous status file even for data-loss or partial-hook recordings.
                 await File.WriteAllTextAsync(Path.Combine(DirectoryPath, "recording.json"),
                     JsonSerializer.Serialize(new { state = "finished", detectedDataLoss = report.DetectedDataLoss,

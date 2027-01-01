@@ -21,6 +21,7 @@ internal sealed class MainWindow(Recorder recorder, NativeCapture native, Config
     private int draftTerritory;
     private float draftRaidwideRadius = 40;
     private string draftRaidwideIds = "";
+    private string draftRules = "";
     private bool draftSequential = true;
     public void Open() => open = true;
 
@@ -118,11 +119,12 @@ internal sealed class MainWindow(Recorder recorder, NativeCapture native, Config
         foreach (var e in recorder.Recent)
         {
             var marker = e.Type == "TargetIcon" || e.Type.StartsWith("Tether", StringComparison.Ordinal);
-            if (mechanisms && (onlyMarkers ? !marker : !marker && e.Entity == null && !e.Type.StartsWith("Status", StringComparison.Ordinal))) continue;
+            if (mechanisms && (onlyMarkers ? !marker : !marker && e.Entity == null && !e.Type.StartsWith("Status", StringComparison.Ordinal) && e.Type != "EnvControl")) continue;
             var source = e.Entity?.Name ?? e.Source?.Name ?? e.SourceId ?? "";
             var target = e.Target?.Name ?? e.TargetId ?? "";
-            var id = e.Action?.Id ?? e.Id;
-            if (!Match($"{e.Type} {id} {id:X} {source} {target} {e.Action?.NameZh} {e.Entity?.DataId}")) continue;
+            uint? id = e.Action?.Id ?? e.Id ?? e.Environment?.Index;
+            if (e.Environment is {} env) { source=$"EventId {env.EventId:X8}"; target=$"State {env.State:X4} / Timeline {env.TimelineIndex:X4}"; }
+            if (!Match($"{e.Type} {id} {id:X} {source} {target} {e.Action?.NameZh} {e.Entity?.DataId} {e.Note}")) continue;
             ImGui.TableNextRow();
             Cell($"{Time(e.ReplayMs)} / {e.Segment}"); Cell(e.Type);
             Cell(id.HasValue ? $"{id} / {id:X4}" : ""); Cell(source); Cell(target);
@@ -152,7 +154,7 @@ internal sealed class MainWindow(Recorder recorder, NativeCapture native, Config
     private void Draft()
     {
         ImGui.TextWrapped("根据本场已记录片段生成可继续编辑的 .cs 草稿。每个技能注明数字ID和中文名；未知范围、锚点及仅有结算的技能保留 TODO。");
-        ImGui.TextUnformatted($"当前记录可用技能：{recorder.DraftSkillCount}；EObj类型：{recorder.DraftEObjCount}");
+        ImGui.TextUnformatted($"当前记录可用技能：{recorder.DraftSkillCount}；EObj类型：{recorder.DraftEObjCount}；状态/环境变体：{recorder.DraftMechanicCount}");
         ImGui.SetNextItemWidth(620);
         ImGui.InputText("已有记录目录 / events.jsonl（留空用当前记录）", ref draftSource, 2048);
         if (recorder.LastDirectory.Length > 0 && ImGui.SmallButton("使用最近记录目录")) draftSource = recorder.LastDirectory;
@@ -162,7 +164,10 @@ internal sealed class MainWindow(Recorder recorder, NativeCapture native, Config
         ImGui.TextDisabled("示例：沉重冲击,25556,0x63D6；同名的不同数字ID分别保留。");
         ImGui.SetNextItemWidth(160);
         if (ImGui.InputInt("覆盖区域ID（0=读取记录）", ref draftTerritory)) draftTerritory = Math.Max(0, draftTerritory);
-        ImGui.Checkbox("同时生成本片段头标/连线的待补入口", ref draftMechanics);
+        ImGui.Checkbox("同时生成头标、连线、Buff及环境控制的待补入口", ref draftMechanics);
+        ImGui.SetNextItemWidth(620);
+        ImGui.InputText("范围修订 JSON（可选，按数字技能ID）", ref draftRules,2048);
+        ImGui.TextDisabled("生成时附带.rules.json模板。填写月环内径/角度/锚点及依据、设enabled=true后，可在此选入重新生成。");
         ImGui.Checkbox("标记为不完整片段", ref draftFragment);
         ImGui.Checkbox("按波次依次显示，同一波一起显示", ref draftSequential);
         ImGui.SetNextItemWidth(160);
@@ -174,11 +179,11 @@ internal sealed class MainWindow(Recorder recorder, NativeCapture native, Config
             generateDraft(new() { ScriptName = draftName, Author = draftAuthor, SkillFilter = draftFilter,
                 TerritoryOverride = (uint)draftTerritory, IncludeMechanicStubs = draftMechanics,
                 MarkAsIncomplete = draftFragment, SequentialRanges = draftSequential,
-                RaidwideRadiusThreshold = draftRaidwideRadius, RaidwideSkillFilter = draftRaidwideIds }, draftSource);
+                RaidwideRadiusThreshold = draftRaidwideRadius, RaidwideSkillFilter = draftRaidwideIds, GeometryRulesPath = draftRules }, draftSource);
         ImGui.SameLine();
         if (ImGui.Button("打开生成目录")) draftFolder();
         ImGui.TextWrapped(draftStatus());
-        ImGui.TextWrapped("输出到对应记录目录的 KdyDrafts：.cs 脚本和 .json 待补清单。可在记录中途按当前片段生成；不补猜未记录到的前置信号或攻略。");
+        ImGui.TextWrapped("输出到对应记录目录的 KdyDrafts：.cs 脚本、.json 待补清单和.rules.json范围修订模板。可在记录中途生成；Buff/环境入口保留原始参数及采样限制。");
     }
 
     private void EObjs()

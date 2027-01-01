@@ -103,7 +103,9 @@ public sealed class Plugin : IDalamudPlugin
             var snapshot = input.Length == 0 ? recorder.CreateDraftSnapshot() : null;
             var output = input.Length == 0 ? recorder.LastDirectory :
                 Directory.Exists(input) ? Path.GetFullPath(input) : Path.GetDirectoryName(Path.GetFullPath(input))!;
-            if (snapshot != null && snapshot.Skills.Length == 0 && snapshot.EObjs.Length == 0) throw new InvalidOperationException("当前没有已记录的技能或EObj。可填写已有记录目录后生成。");
+            if (snapshot != null && snapshot.Skills.Length == 0 && snapshot.EObjs.Length == 0 && snapshot.Statuses.Length == 0
+                && snapshot.Environments.Length == 0 && snapshot.MarkerIds.Length == 0 && snapshot.TetherIds.Length == 0)
+                throw new InvalidOperationException("当前没有已记录的技能、EObj或机制信号。可填写已有记录目录后生成。");
             if (string.IsNullOrWhiteSpace(output)) throw new InvalidOperationException("请先记录数据，或选择已有记录目录。");
             draftTaskReported = false;
             draftStatus = "正在生成 KDY 草稿";

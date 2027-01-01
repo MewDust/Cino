@@ -9,6 +9,9 @@ public sealed record DraftPlan(DraftSkill Evidence, string DrawType, string Anch
 {
     public bool HasDrawing => Missing.Length == 0;
     public bool ExcludedAsRaidwide { get; init; }
+    public bool SnapshotPosition { get; init; }
+    public bool FollowOwnerRotation { get; init; }
+    public string RuleEvidence { get; init; } = "";
 }
 
 public sealed record DraftCode(string Source, string FileName, DraftPlan[] Plans, string[] Notes);
@@ -18,8 +21,10 @@ public static partial class KdyDraftGenerator
 {
     public static DraftCode Generate(DraftSession session, DraftOptions options)
     {
+        options = DraftRules.Load(options);
         var selected = session.Skills.Where(s => KdyDraftCapture.Matches(s.Action, options.SkillFilter)).ToArray();
-        if (selected.Length == 0 && session.EObjs.Length == 0) throw new InvalidOperationException("已有记录中没有匹配的技能或EObj。");
+        if (selected.Length == 0 && session.EObjs.Length == 0 && session.Statuses.Length == 0 && session.Environments.Length == 0
+            && session.MarkerIds.Length == 0 && session.TetherIds.Length == 0) throw new InvalidOperationException("已有记录中没有匹配的技能、EObj或机制信号。");
         var plans = selected.Select(s=>Plan(s,options)).ToArray();
         var waveGroups = BuildWaveGroups(plans);
         var guid = options.ScriptGuid == Guid.Empty ? Guid.NewGuid() : options.ScriptGuid;
@@ -33,12 +38,15 @@ public static partial class KdyDraftGenerator
             "按已经记录到的片段生成，不表示覆盖整场；玩家技能和普通攻击沿用过滤规则。",
             "绘制尺寸来自客户端表候选；锚点按本场样本推定，需逐技能核对跟随/快照和实际判定。",
             "扇形全角度可由标准Omen资源命名解析，注释保留路径依据；未知或冲突角度仍保留TODO。",
+            "范围修订仅按数字技能ID应用并保留作者依据；位置锁定、Owner随动与朝向模式可按技能单独修订。",
             "只有结算事件的技能不能据此提前预测，保留 TODO 入口；头标和连线不自动猜测攻略。",
             "普通AOE到读条结束即销毁，不叠加效果包延迟；取消读条、来源移除和重置也清图。",
             "同组只展示当前最早结束的一波，同波次可同时显示；不把多波并集当成单次全场AOE。",
             $"全场过滤：实心圆半径阈值 {Number(options.RaidwideRadiusThreshold)} 米；矩形、扇形、月环不按外半径直接过滤。",
         };
         if (session.Partial || options.MarkAsIncomplete) notes.Add("数据按不完整片段处理；未出现的前置事件、技能和阶段不会自动补齐。");
+        foreach (var unused in options.SkillRules.Where(r => selected.All(s => s.Action.Id != r.ActionId)))
+            notes.Add($"范围修订技能ID {unused.ActionId} 不在当前技能筛选结果中，不会新增未记录的技能入口。");
         if (territories.Length == 0) notes.Add("区域ID未知，脚本暂限定 territorys:[0]；使用前填写真实区域ID。");
         var title = string.IsNullOrWhiteSpace(options.ScriptName) ? session.Label + " KDY绘制草稿" : options.ScriptName.Trim();
         var author = string.IsNullOrWhiteSpace(options.Author) ? "DrawPre" : options.Author.Trim();
@@ -83,6 +91,7 @@ public static partial class KdyDraftGenerator
             L($"    // 客户端原值：CastType={a.CastType?.ToString() ?? "未知"}，EffectRange={a.EffectRangeRaw?.ToString() ?? "未知"}，XAxisModifier={a.XAxisModifierRaw?.ToString() ?? "未知"}。");
             L("    // 范围依据：" + Comment(a.Shape.Basis + "；" + a.Shape.Note));
             if (a.Shape.AngleBasis.Length > 0) L("    // 扇形全角度依据：" + Comment(a.Shape.AngleBasis));
+            if (plan.RuleEvidence.Length > 0) L("    // 人工范围修订依据：" + Comment(plan.RuleEvidence));
             L($"    private const uint Action_{a.Id} = {a.Id}u; // 中文技能名：{Comment(name)}");
             if (plan.ExcludedAsRaidwide) { L("    // 单次全场AOE：按配置跳过绘制，仅保留ID和名称备注。"); continue; }
             if (s.Casts > 0)
@@ -98,11 +107,17 @@ public static partial class KdyDraftGenerator
                     L("        lock (_gate)"); L("        {");
                     L("            if (_disposed || !EnableRanges || ev.SourceId == 0) return;");
                     if (plan.Anchor == "Target") L("            if (ev.TargetId == 0 || ev.TargetId == 0xE0000000) return;");
+                    if (plan.SnapshotPosition && plan.Anchor is "Source" or "Target")
+                        L($"            if (!TrySnapshotPosition(accessory, ev.{(plan.Anchor == "Source" ? "SourceId" : "TargetId")}, out var lockedPosition)) return;");
                     L($"            var duration = ReadDurationMs(ev, {plan.FallbackDurationMs});");
                     L("            if (duration <= 0) return;");
                     L("            var dp = accessory.Data.GetDefaultDrawProperties();");
                     L($"            dp.Name = BeginDrawLocked(ev.SourceId, Action_{a.Id}, accessory);");
-                    if (plan.Anchor == "Source") L("            dp.Owner = ev.SourceId; // 跟随来源，需核对本技能是否应锁定位置。");
+                    if (plan.SnapshotPosition && plan.Anchor is "Source" or "Target")
+                    {
+                        L("            dp.Owner = 0;"); L("            dp.Position = lockedPosition; // 读条事件时锁定，不随移动重算。");
+                    }
+                    else if (plan.Anchor == "Source") L("            dp.Owner = ev.SourceId; // 跟随来源，需核对本技能是否应锁定位置。");
                     else if (plan.Anchor == "Target") L("            dp.Owner = ev.TargetId; // 跟随本次读条目标，需核对是否应在快照时锁定。");
                     else
                     {
@@ -111,8 +126,8 @@ public static partial class KdyDraftGenerator
                     }
                     if (plan.DrawType is "Rect" or "Fan")
                     {
-                        L("            dp.FixRotation = true;");
-                        L("            dp.Rotation = ev.SourceRotation; // 读条时面向快照；待核对。");
+                        L($"            dp.FixRotation = {(plan.FollowOwnerRotation ? "false" : "true")};");
+                        L(plan.FollowOwnerRotation ? "            dp.Rotation = 0; // 由Owner朝向决定；人工修订已明确选择此模式。" : "            dp.Rotation = ev.SourceRotation; // 读条时来源面向快照；待核对。");
                     }
                     if (plan.DrawType == "Rect") L($"            dp.Scale = new Vector2({Float(plan.Width!.Value)}, {Float(plan.Length!.Value)}); // 全宽、长度（米）");
                     else L($"            dp.Scale = new Vector2({Float(plan.Radius!.Value)}); // {(plan.DrawType == "Donut" ? "外半径" : "半径")}（米）");
@@ -149,6 +164,7 @@ public static partial class KdyDraftGenerator
         }
         if (options.IncludeMechanicStubs)
         {
+            AppendMechanicStubs(b, session);
             foreach (var id in session.MarkerIds)
             {
                 L(); L($"    // 点名数字ID：{id}（0x{id:X4}）；文字名称：待填写对应机制名称。");
@@ -217,13 +233,27 @@ public static partial class KdyDraftGenerator
             code.Notes, skills = code.Plans.Select(p => new { numericSkillId = p.Evidence.Action.Id,
                 textSkillId = Name(p.Evidence.Action), generatedDrawing = p.HasDrawing, p.DrawType, p.Anchor,
                 p.Length, p.Width, p.Radius, p.InnerRadius, p.AngleDegrees, p.FallbackDurationMs, p.ExtraDurationMs, p.Missing,
+                p.SnapshotPosition, p.FollowOwnerRotation, p.RuleEvidence,
+                clientCastType = p.Evidence.Action.CastType, clientEffectRange = p.Evidence.Action.EffectRangeRaw,
+                clientXAxisModifier = p.Evidence.Action.XAxisModifierRaw,
                 angleBasis = p.Evidence.Action.Shape.AngleBasis, angleConflict = p.Evidence.Action.Shape.AngleConflict,
                 omenId = p.Evidence.Action.OmenId, omenPath = p.Evidence.Action.OmenPath,
                 omenAllyPath = p.Evidence.Action.OmenAllyPath, omenAltId = p.Evidence.Action.OmenAltId,
                 omenAltPath = p.Evidence.Action.OmenAltPath, omenAltAllyPath = p.Evidence.Action.OmenAltAllyPath,
                 p.ExcludedAsRaidwide, lifetime = "读条结束", waves = p.Evidence.Windows }),
-            eobjs = session.EObjs, options.RaidwideRadiusThreshold, options.RaidwideSkillFilter,
+            eobjs = session.EObjs, statuses = session.Statuses, environments = session.Environments,
+            options.RaidwideRadiusThreshold, options.RaidwideSkillFilter,
         }, JsonFormat.Pretty), new UTF8Encoding(false));
+        var rulesPath = Path.Combine(folder, Path.GetFileNameWithoutExtension(code.FileName) + ".rules.json");
+        if (!File.Exists(rulesPath)) File.WriteAllText(rulesPath, JsonSerializer.Serialize(code.Plans.Select(p => new DraftSkillRule
+        {
+            ActionId = p.Evidence.Action.Id, NameZh = Name(p.Evidence.Action), Enabled = false,
+            Shape = p.DrawType == "Unknown" ? null : p.DrawType,
+            Length = p.DrawType == "Rect" ? p.Length : null, Width = p.DrawType == "Rect" ? p.Width : null,
+            Radius = p.DrawType is "Circle" or "Fan" or "Donut" ? p.Radius : null,
+            InnerRadius = p.DrawType == "Donut" ? p.InnerRadius : null, AngleDegrees = p.DrawType == "Fan" ? p.AngleDegrees : null,
+            Anchor = p.Anchor == "Unknown" ? null : p.Anchor, Evidence = "",
+        }), JsonFormat.Pretty), new UTF8Encoding(false));
         return new(path, details, code.Plans.Length, code.Plans.Count(p => p.HasDrawing));
     }
 
@@ -237,9 +267,16 @@ public static partial class KdyDraftGenerator
             Action = OmenGeometry.Complete(original),
             Shapes = skill.Shapes.Select(s => OmenGeometry.Complete(original, s)).ToArray(),
         };
+        var rule = options.SkillRules.FirstOrDefault(r => r.Enabled && r.ActionId == skill.Action.Id);
+        if (rule != null)
+            skill = skill with
+            {
+                Action = skill.Action with { Shape = DraftRules.Apply(rule, skill.Action.Shape) },
+                Shapes = skill.Shapes.Select(s => DraftRules.Apply(rule, s)).ToArray(),
+            };
         var missing = new List<string>();
         if (skill.Casts == 0) missing.Add("未记录到该ID读条；需要查明前置信号、实际触发时机和持续时间。");
-        var anchor = skill.Anchors.Length == 1 && skill.Anchors[0] != "Unknown" ? skill.Anchors[0] : "Unknown";
+        var anchor = rule?.Anchor ?? (skill.Anchors.Length == 1 && skill.Anchors[0] != "Unknown" ? skill.Anchors[0] : "Unknown");
         if (anchor == "Unknown") missing.Add("范围锚点未知或本场样本不一致，需要确认来源中心/目标中心/地面落点。");
         var shapes = skill.Shapes.Length > 0 ? skill.Shapes : [skill.Action.Shape];
         float? One(Func<ShapeInfo, float?> read)
@@ -250,7 +287,7 @@ public static partial class KdyDraftGenerator
         }
         var length = One(s => s.Length); var width = One(s => s.Width); var radius = One(s => s.Radius);
         var inner = One(s => s.InnerRadius); var angle = One(s => s.AngleDegrees);
-        var type = skill.Action.CastType switch { 2 or 5 or 7 => "Circle", 4 or 12 => "Rect", 3 or 13 => "Fan", 10 => "Donut", _ => "Unknown" };
+        var type = rule?.Shape ?? (skill.Action.CastType switch { 2 or 5 or 7 => "Circle", 4 or 12 => "Rect", 3 or 13 => "Fan", 10 => "Donut", _ => "Unknown" });
         if (type == "Unknown") missing.Add("形状尚不能解释为基础圆形/矩形/扇形/月环，需补真实机制。");
         if ((type is "Circle" or "Donut") && radius is not > 0) missing.Add("半径缺失或候选不唯一。");
         if (type == "Rect" && (length is not > 0 || width is not > 0)) missing.Add("矩形长度/全宽缺失或候选不唯一。");
@@ -262,19 +299,22 @@ public static partial class KdyDraftGenerator
             if (angle is not (> 0 and <= 360)) missing.Add("扇形全角度缺失或候选不唯一；" + skill.Action.Shape.AngleBasis);
         }
         if (type == "Donut" && (!inner.HasValue || inner < 0 || inner >= radius)) missing.Add("月环内半径缺失或不合法，不能由外半径推算。");
-        if (anchor == "Target" && (type is "Rect" or "Fan")) missing.Add("目标中心的定向范围还需确认面向依据。");
+        if (anchor == "Target" && (type is "Rect" or "Fan") && rule == null) missing.Add("目标中心的定向范围还需确认面向依据，可在范围修订中明确。");
+        if (rule?.FollowOwnerRotation == true && anchor == "EffectPosition") missing.Add("地面固定落点没有Owner，不能跟随Owner朝向。");
         var durations = skill.CastSeconds.Where(x => float.IsFinite(x) && x > 0 && x <= 600).Order().ToArray();
         var fallback = durations.Length == 0 ? 0 : (int)Math.Round(durations[durations.Length / 2] * 1000);
         // A runtime cast event still supplies its own duration; never invent a 3s/5s default.
-        var raidwide = IsRaidwide(skill.Action,shapes,options);
+        var raidwide = IsRaidwide(skill.Action,shapes,options,type);
         if (raidwide) missing.Add("单次全场AOE，按设置不绘制。");
-        return new(skill, type, anchor, length, width, radius, inner, angle, fallback, 0, missing.ToArray()) { ExcludedAsRaidwide = raidwide };
+        return new(skill, type, anchor, length, width, radius, inner, angle, fallback, 0, missing.ToArray())
+        { ExcludedAsRaidwide = raidwide, SnapshotPosition = rule?.SnapshotPosition ?? false,
+            FollowOwnerRotation = rule?.FollowOwnerRotation ?? false, RuleEvidence = rule?.Evidence ?? "" };
     }
 
-    private static bool IsRaidwide(ActionInfo action, ShapeInfo[] shapes,DraftOptions options)
+    private static bool IsRaidwide(ActionInfo action, ShapeInfo[] shapes,DraftOptions options,string? drawType = null)
     {
         if (!string.IsNullOrWhiteSpace(options.RaidwideSkillFilter) && KdyDraftCapture.Matches(action,options.RaidwideSkillFilter)) return true;
-        if (action.CastType is not (2 or 5 or 7) || !float.IsFinite(options.RaidwideRadiusThreshold) || options.RaidwideRadiusThreshold <= 0) return false;
+        if ((drawType != null ? drawType != "Circle" : action.CastType is not (2 or 5 or 7)) || !float.IsFinite(options.RaidwideRadiusThreshold) || options.RaidwideRadiusThreshold <= 0) return false;
         var radii=shapes.Select(s=>s.Radius).Where(r=>r.HasValue && float.IsFinite(r.Value)).Select(r=>r!.Value).ToArray();
         return radii.Length>0 && radii.Min()>=options.RaidwideRadiusThreshold;
     }

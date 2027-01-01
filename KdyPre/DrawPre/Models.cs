@@ -114,6 +114,7 @@ public sealed record RawObservation
     public EntityInfo? Entity { get; init; }
     public List<TargetEffect>? Targets { get; init; }
     public EObjRangeEvidence? EObjRange { get; init; }
+    public EnvironmentControlInfo? Environment { get; init; }
 }
 
 public sealed record TimelineEvent
@@ -144,15 +145,16 @@ public sealed record TimelineEvent
     public string? PositionBasis { get; init; }
     public List<TargetEffect>? Targets { get; init; }
     public EObjRangeEvidence? EObjRange { get; init; }
+    public EnvironmentControlInfo? Environment { get; init; }
     public uint? Id { get; init; }
     public uint? Slot { get; init; }
     public uint? Category { get; init; }
     public uint[]? Parameters { get; init; }
     public bool? NativeIsRecorded { get; init; }
     public string? Note { get; init; }
-    public string? KdyCondition => Action is { ActionType: 1 } a ? $"ActionId:{a.Id}" :
-        Id.HasValue && (Type == "TargetIcon" || Type.StartsWith("Tether", StringComparison.Ordinal)) ? $"Id:{Id.Value:X4}" :
-        Entity is { DataId: > 0 } entity ? $"DataId:{entity.DataId}" : null;
+    public string? KdyEventType => KdyEventMapping.EventType(this);
+    public string[] KdyConditions => KdyEventMapping.Conditions(this);
+    public string? KdyCondition => KdyConditions.FirstOrDefault();
 }
 
 public sealed class SkillSummary(ActionInfo action)

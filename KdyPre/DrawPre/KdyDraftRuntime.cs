@@ -13,7 +13,9 @@ public static partial class KdyDraftGenerator
         for(var i=0;i<plans.Length;i++) for(var j=i+1;j<plans.Length;j++)
         {
             var a=plans[i]; var b=plans[j];
-            if(!a.HasDrawing || !b.HasDrawing || a.DrawType!=b.DrawType || a.Radius!=b.Radius || a.Width!=b.Width || a.Length!=b.Length) continue;
+            if(!a.HasDrawing || !b.HasDrawing || a.DrawType!=b.DrawType || a.Radius!=b.Radius || a.Width!=b.Width || a.Length!=b.Length
+                || a.InnerRadius!=b.InnerRadius || a.AngleDegrees!=b.AngleDegrees || a.Anchor!=b.Anchor
+                || a.SnapshotPosition!=b.SnapshotPosition || a.FollowOwnerRotation!=b.FollowOwnerRotation) continue;
             if(!a.Evidence.SourceDataIds.Intersect(b.Evidence.SourceDataIds).Any()) continue;
             if(!a.Evidence.Windows.Any(x=>b.Evidence.Windows.Any(y=>x.Segment==y.Segment &&
                 Math.Abs(x.StartMs-y.StartMs)<=500 && Math.Abs(x.EndMs-y.EndMs)>=250 && Math.Abs(x.EndMs-y.EndMs)<=30000))) continue;
@@ -26,12 +28,14 @@ public static partial class KdyDraftGenerator
     private static EObjPlan[] EObjPlans(DraftSession session,DraftOptions options) => session.EObjs.Select(e=>
     {
         var candidates=e.Ranges.Select(r=>r with { Action=OmenGeometry.Complete(r.Action) })
-            .Where(r=>KdyDraftCapture.Matches(r.Action,options.SkillFilter) && !IsRaidwide(r.Action,[r.Range],options)).ToArray();
+            .Where(r=>KdyDraftCapture.Matches(r.Action,options.SkillFilter)).ToArray();
         if(candidates.Length==0) return new EObjPlan(e,null,true,[]);
         var action=candidates[0].Action;
         // A DataId with different associated geometries is left as TODO instead of choosing one arbitrarily.
         if(candidates.Any(r=>r.Action.CastType!=action.CastType)) return new EObjPlan(e,null,true,[]);
-        var p=Plan(new DraftSkill { Action=action,Casts=1,Anchors=["Source"],Shapes=candidates.Select(r=>r.Range).ToArray() },options);
+        // EObj remains bound to its own lifecycle; only geometry corrections are shared.
+        var eobjOptions=options with { SkillRules=options.SkillRules.Select(r=>r with { Anchor="Source",SnapshotPosition=false,FollowOwnerRotation=false }).ToArray() };
+        var p=Plan(new DraftSkill { Action=action,Casts=1,Anchors=["Source"],Shapes=candidates.Select(r=>r.Range).ToArray() },eobjOptions);
         return new EObjPlan(e,p,candidates.All(r=>!r.DirectAssociation),
             candidates.Where(r=>r.ActiveState.HasValue).Select(r=>r.ActiveState!.Value).Distinct().Order().ToArray());
     }).ToArray();
@@ -77,6 +81,18 @@ public static partial class KdyDraftGenerator
             b.AppendLine($"    public void EObjRemove_{o.DataId}(Event ev, ScriptAccessory accessory) {{ lock (_gate) {{ _endedEobjs.Add(ev.SourceId); RemoveEObjLocked(ev.SourceId, accessory); }} }}");
         }
         b.AppendLine("""
+
+    private static bool TrySnapshotPosition(ScriptAccessory accessory, ulong id, out Vector3 position)
+    {
+        foreach (var obj in accessory.Data.Objects)
+        {
+            if (obj.GameObjectId != id && obj.EntityId != id) continue;
+            position = obj.Position;
+            return float.IsFinite(position.X) && float.IsFinite(position.Y) && float.IsFinite(position.Z);
+        }
+        position = default;
+        return false;
+    }
 
     private static unsafe double DraftNowMs()
     {

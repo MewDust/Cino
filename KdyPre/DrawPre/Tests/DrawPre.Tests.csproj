@@ -11,6 +11,9 @@
     <Compile Include="../Models.cs" Link="Models.cs" />
     <Compile Include="../Geometry.cs" Link="Geometry.cs" />
     <Compile Include="../OmenGeometry.cs" Link="OmenGeometry.cs" />
+    <Compile Include="../KdyMechanics.cs" Link="KdyMechanics.cs" />
+    <Compile Include="../DraftRules.cs" Link="DraftRules.cs" />
+    <Compile Include="../KdyDraftMechanics.cs" Link="KdyDraftMechanics.cs" />
     <Compile Include="../SessionWriter.cs" Link="SessionWriter.cs" />
     <Compile Include="../SessionClock.cs" Link="SessionClock.cs" />
     <Compile Include="../CaptureIngress.cs" Link="CaptureIngress.cs" />

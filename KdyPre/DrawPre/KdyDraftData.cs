@@ -16,6 +16,8 @@ public sealed record DraftOptions
     public float RaidwideRadiusThreshold { get; init; } = 40;
     public string RaidwideSkillFilter { get; init; } = "";
     public bool SequentialRanges { get; init; } = true;
+    public string GeometryRulesPath { get; init; } = "";
+    public DraftSkillRule[] SkillRules { get; init; } = [];
 }
 
 public sealed record DraftCastWindow(int Segment, double StartMs, double EndMs);
@@ -38,6 +40,8 @@ public sealed record DraftSession(string Label, uint[] Territories, DraftSkill[]
     uint[] MarkerIds, uint[] TetherIds, EntityInfo[] NpcTypes, bool Partial, string[] Notes)
 {
     public EObjDraft[] EObjs { get; init; } = [];
+    public DraftStatus[] Statuses { get; init; } = [];
+    public DraftEnvironment[] Environments { get; init; } = [];
 }
 
 // Bounded evidence per skill is kept for the entire session, independently of the recent-event UI.
@@ -62,8 +66,10 @@ public sealed class KdyDraftCapture
     private string label = "ARR";
     private uint initialTerritory;
     private readonly EObjRangeTracker eobjs = new();
+    private readonly MechanicCapture mechanics = new();
     public int SkillCount => skills.Count;
     public int EObjCount => eobjs.TypeCount;
+    public int MechanicCount => mechanics.Count;
     public EObjDraft[] EObjSnapshot() => eobjs.Snapshot();
 
     public void Reset(string title, uint territory)
@@ -71,6 +77,7 @@ public sealed class KdyDraftCapture
         label = title; initialTerritory = territory;
         skills.Clear(); actors.Clear(); npcTypes.Clear(); casts.Clear(); markers.Clear(); tethers.Clear(); notes.Clear();
         eobjs.Reset();
+        mechanics.Reset();
     }
 
     public EObjRangeEvidence[] Observe(TimelineEvent e)
@@ -79,6 +86,7 @@ public sealed class KdyDraftCapture
         if (e.Action is { CastType: 3 or 13 } original && string.IsNullOrEmpty(original.Shape.AngleBasis))
             e = e with { Action = OmenGeometry.Complete(original) };
         eobjs.ObserveEntity(e);
+        mechanics.Observe(e);
         if (e.Type == "SessionStart" && !string.IsNullOrWhiteSpace(e.Note)) label = e.Note;
         foreach (var entity in new[] { e.Entity, e.Source, e.Target })
         {
@@ -137,8 +145,10 @@ public sealed class KdyDraftCapture
         }).ToArray();
         var territories = rows.SelectMany(s => s.Territories).Where(t => t > 0).Distinct().Order().ToArray();
         if (territories.Length == 0 && initialTerritory > 0) territories = [initialTerritory];
+        if (mechanics.Truncated) notes.Add("机制汇总达到上限；完整事件仍以events.jsonl为准。");
         return new(label, territories, rows, markers.Order().ToArray(), tethers.Order().ToArray(),
-            npcTypes.Values.OrderBy(n => n.DataId).ToArray(), partial, notes.ToArray()) { EObjs = eobjs.Snapshot() };
+            npcTypes.Values.Where(n => !IsPlayerOwned(n.EntityId,n)).OrderBy(n => n.DataId).ToArray(), partial, notes.ToArray())
+        { EObjs = eobjs.Snapshot(), Statuses = mechanics.Statuses(), Environments = mechanics.Environments() };
     }
 
     public static bool Matches(ActionInfo action, string filter)

@@ -50,6 +50,7 @@ internal sealed class Recorder
     public IEnumerable<TimelineEvent> Recent => recent.Reverse();
     public int DraftSkillCount => draft.SkillCount;
     public int DraftEObjCount => draft.EObjCount;
+    public int DraftMechanicCount => draft.MechanicCount;
     public EObjDraft[] EObjSnapshot() => draft.EObjSnapshot();
     public DraftSession CreateDraftSnapshot()
     {
@@ -136,6 +137,7 @@ internal sealed class Recorder
             try { Process(raw); } catch { processingFailures++; }
         }
         Emit(stamp, new() { Type = "SessionStop", Note = reason });
+        var draftReport = draft.Snapshot();
         var report = new SessionReport
         {
             Label = privacy.ScrubText(label), Start = privacy.ScrubClock(start), End = privacy.ScrubClock(stamp), TerritoryId = territory, StopReason = reason,
@@ -143,7 +145,7 @@ internal sealed class Recorder
             ObservationFailures = nativeFailures - failuresStart + processingFailures,
             Capabilities = new(capabilities), Skills = skills.Values.ToArray(),
             Entities = allEntities.Values.Select(privacy.ExportEntity).Where(e=>e!=null).Cast<EntityInfo>().ToArray(),
-            EObjs = draft.Snapshot().EObjs,
+            EObjs = draftReport.EObjs, Statuses = draftReport.Statuses, Environments = draftReport.Environments,
         };
         Saves.Add((writer.DirectoryPath, writer.Complete(report)));
         writer = null;
@@ -241,7 +243,7 @@ internal sealed class Recorder
                     break;
             }
         }
-        else Emit(r.Stamp, new() { Type = r.Type, SourceId = sid, Parameters = r.Parameters });
+        else Emit(r.Stamp, new() { Type = r.Type, SourceId = sid, Parameters = r.Parameters, Environment = r.Environment });
     }
 
     private EntityInfo? Resolve(string? id) => id != null && latest.TryGetValue(id, out var entity) ? entity : null;

@@ -210,6 +210,7 @@ internal sealed unsafe class NativeCapture : IDisposable
             if (packet == null) return;
             // Preserve the known struct as raw bytes too, without assigning undocumented field meanings.
             ingress.Add(new() { SessionId = session, Stamp = stamp, Type = "EnvControl",
+                Environment = new(packet->EventId, packet->State, packet->TimelineIndex, packet->Index),
                 Parameters = new ReadOnlySpan<byte>(packet, sizeof(MapEffectPacket)).ToArray().Select(x => (uint)x).ToArray() });
         });
         maps!.Original(packet);
