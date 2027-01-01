@@ -26,8 +26,8 @@
     "Author": "MewDust",
     "Name": "DrawPre",
     "InternalName": "DrawPre",
-    "AssemblyVersion": "0.1.0.10",
-    "Description": "记录ARR技能与helper作用；依据本场实体出现、盘面显现及交换helper连线生成提前范围，短读条接管，按机制结束清图。",
+    "AssemblyVersion": "0.1.0.11",
+    "Description": "二次元风格游戏内WebUI，提供淡紫、樱花、薄荷及夜色主题；记录ARR技能、Helper、EObj和机制线索并生成KDY草稿。",
     "Punchline": "ARR 绘制开发数据记录器",
     "ApplicableVersion": "any",
     "DalamudApiLevel": 15,
@@ -43,9 +43,9 @@
     "IsHide": false,
     "IsTestingExclusive": false,
     "RepoUrl": "https://github.com/MewDust/Cino/tree/main/KdyPre",
-    "DownloadLinkInstall": "https://raw.githubusercontent.com/MewDust/Cino/a94eacd027df2e00842bc8f1e4d0400c6c2f76d1/KdyPre/DrawPre-0.1.0.10.zip",
-    "DownloadLinkTesting": "https://raw.githubusercontent.com/MewDust/Cino/a94eacd027df2e00842bc8f1e4d0400c6c2f76d1/KdyPre/DrawPre-0.1.0.10.zip",
-    "DownloadLinkUpdate": "https://raw.githubusercontent.com/MewDust/Cino/a94eacd027df2e00842bc8f1e4d0400c6c2f76d1/KdyPre/DrawPre-0.1.0.10.zip",
-    "LastUpdate": "1798788898"
+    "DownloadLinkInstall": "https://raw.githubusercontent.com/MewDust/Cino/d19b3e8b927c3723558d06585c167b75a1f98ca7/KdyPre/DrawPre-0.1.0.11.zip",
+    "DownloadLinkTesting": "https://raw.githubusercontent.com/MewDust/Cino/d19b3e8b927c3723558d06585c167b75a1f98ca7/KdyPre/DrawPre-0.1.0.11.zip",
+    "DownloadLinkUpdate": "https://raw.githubusercontent.com/MewDust/Cino/d19b3e8b927c3723558d06585c167b75a1f98ca7/KdyPre/DrawPre-0.1.0.11.zip",
+    "LastUpdate": "1798791066"
   }
 ]
