@@ -26,8 +26,8 @@
     "Author": "MewDust",
     "Name": "DrawPre",
     "InternalName": "DrawPre",
-    "AssemblyVersion": "0.1.0.7",
-    "Description": "记录ARR非玩家技能、EObj、点名、连线、Buff及环境控制；解析Omen角度，支持逐ID范围修订、位置锁定与分波KDY草稿。",
+    "AssemblyVersion": "0.1.0.8",
+    "Description": "记录ARR技能与机制数据；静态参考本机KDY脚本补全月环内径、角度及朝向，支持目标方向、位置偏移、范围修订与按起读批次分波粗绘。",
     "Punchline": "ARR 绘制开发数据记录器",
     "ApplicableVersion": "any",
     "DalamudApiLevel": 15,
@@ -43,9 +43,9 @@
     "IsHide": false,
     "IsTestingExclusive": false,
     "RepoUrl": "https://github.com/MewDust/Cino/tree/main/KdyPre",
-    "DownloadLinkInstall": "https://raw.githubusercontent.com/MewDust/Cino/0c84101a8e088862b660ef0dbd87d40a61c7791a/KdyPre/DrawPre-0.1.0.7.zip",
-    "DownloadLinkTesting": "https://raw.githubusercontent.com/MewDust/Cino/0c84101a8e088862b660ef0dbd87d40a61c7791a/KdyPre/DrawPre-0.1.0.7.zip",
-    "DownloadLinkUpdate": "https://raw.githubusercontent.com/MewDust/Cino/0c84101a8e088862b660ef0dbd87d40a61c7791a/KdyPre/DrawPre-0.1.0.7.zip",
-    "LastUpdate": "1798779246"
+    "DownloadLinkInstall": "https://raw.githubusercontent.com/MewDust/Cino/4ad0beb8c898e748149ef4b44ab2f6b5eea69925/KdyPre/DrawPre-0.1.0.8.zip",
+    "DownloadLinkTesting": "https://raw.githubusercontent.com/MewDust/Cino/4ad0beb8c898e748149ef4b44ab2f6b5eea69925/KdyPre/DrawPre-0.1.0.8.zip",
+    "DownloadLinkUpdate": "https://raw.githubusercontent.com/MewDust/Cino/4ad0beb8c898e748149ef4b44ab2f6b5eea69925/KdyPre/DrawPre-0.1.0.8.zip",
+    "LastUpdate": "1798784597"
   }
 ]
