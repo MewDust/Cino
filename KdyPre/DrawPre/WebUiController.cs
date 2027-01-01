@@ -8,6 +8,7 @@ internal sealed record UiCommand
     public string Text { get; init; }="";
     public string Source { get; init; }="";
     public string DataRevision { get; init; }="";
+    public bool AcceptDelta { get; init; }
     public long Sequence { get; init; }
     public uint ActionId { get; init; }
     public byte ActionType { get; init; }
@@ -24,11 +25,14 @@ internal sealed class WebUiController(Recorder recorder,Func<Dictionary<string,s
     Action folder,Action saveConfig,Action<DraftOptions,string> generateDraft,Func<string> draftStatus,
     Action draftFolder,Func<string> exportRoot)
 {
+    private string skillSession="",skillSnapshotRevision="";
+    private readonly Dictionary<ulong,long> skillRowVersions=[];
+
     public object Invoke(string command,UiCommand request)
     {
         switch(command)
         {
-            case "snapshot": return Snapshot(request.Page,request.DataRevision);
+            case "snapshot": return Snapshot(request.Page,request.DataRevision,request.AcceptDelta);
             case "detail": return recorder.Recent.FirstOrDefault(e=>e.Sequence==request.Sequence)
                 ?? throw new InvalidDataException("此事件已移出界面缓存，完整数据可在 events.jsonl 中查看。");
             case "skillDetail": return recorder.Skills.FirstOrDefault(s=>s.Action.Id==request.ActionId&&s.Action.ActionType==request.ActionType)
@@ -67,7 +71,25 @@ internal sealed class WebUiController(Recorder recorder,Func<Dictionary<string,s
         return value;
     }
 
-    private object Snapshot(string page,string? knownRevision)
+    private object SkillRows(string revision,string? knownRevision,bool acceptDelta,out bool delta)
+    {
+        delta=acceptDelta&&!string.IsNullOrEmpty(knownRevision)&&knownRevision==skillSnapshotRevision&&skillSession==recorder.LastDirectory;
+        if(!delta)skillRowVersions.Clear();
+        var rows=new List<object>();
+        foreach(var s in recorder.Skills.OrderBy(s=>s.Action.Id))
+        {
+            var key=((ulong)s.Action.ActionType<<32)|s.Action.Id;
+            var rowRevision=(long)s.Casts+s.EffectPackets;
+            if(!delta||!skillRowVersions.TryGetValue(key,out var previous)||previous!=rowRevision)
+                rows.Add(new {action=new {s.Action.Id,s.Action.ActionType,s.Action.NameZh,s.Action.CastType,s.Action.Shape},
+                    s.Casts,s.EffectPackets,s.LengthCandidates,s.WidthCandidates,s.RadiusCandidates});
+            skillRowVersions[key]=rowRevision;
+        }
+        skillSession=recorder.LastDirectory;skillSnapshotRevision=revision;
+        return rows;
+    }
+
+    private object Snapshot(string page,string? knownRevision,bool acceptDelta)
     {
         var now=stamp();
         // Skills change only on casts/effects, independently from entity motion.
@@ -76,11 +98,10 @@ internal sealed class WebUiController(Recorder recorder,Func<Dictionary<string,s
         var revision=page=="skills"?recorder.SkillRevision:recorder.EventCount;
         var dataRevision=conditional?$"{page}:{recorder.LastDirectory}:{revision}":"";
         var dataUnchanged=conditional&&knownRevision==dataRevision;
+        var dataDelta=false;
         object? data=dataUnchanged?null:page switch
         {
-            "skills" => recorder.Skills.OrderBy(s=>s.Action.Id).Select(s=>new {
-                action=new {s.Action.Id,s.Action.ActionType,s.Action.NameZh,s.Action.CastType,s.Action.Shape},
-                s.Casts,s.EffectPackets,s.LengthCandidates,s.WidthCandidates,s.RadiusCandidates}).ToArray(),
+            "skills" => SkillRows(dataRevision,knownRevision,acceptDelta,out dataDelta),
             "events" or "mechanics" => recorder.Recent.Where(e=>page=="events" || e.Type=="TargetIcon" || e.Type.StartsWith("Tether",StringComparison.Ordinal) ||
                 e.Type.StartsWith("Status",StringComparison.Ordinal) || e.Entity!=null || e.Type=="EnvControl").Take(600)
                 .Select(e=>new {e.Sequence,e.Segment,e.ReplayMs,e.Type,e.Id,e.SourceId,e.TargetId,
@@ -102,7 +123,7 @@ internal sealed class WebUiController(Recorder recorder,Func<Dictionary<string,s
                 draftSkills=recorder.DraftSkillCount,eobjs=recorder.DraftEObjCount,mechanics=recorder.DraftMechanicCount},
             settings=new UiSettings(config.AutoStartReplay,config.RecordPositions,config.RecordStatuses,config.PositionIntervalMs,config.ExportDirectory),
             recent=page=="overview" ? recorder.Recent.Take(6).Select(e=>new {e.Sequence,e.ReplayMs,e.Type,id=e.Action?.Id??e.Id,name=e.Action?.NameZh??e.Note??""}).ToArray() : null,
-            page,data,dataRevision,dataUnchanged };
+            page,data,dataRevision,dataUnchanged,dataDelta,deltaBaseRevision=dataDelta?knownRevision:null };
     }
 
     private object Recordings()

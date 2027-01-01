@@ -80,6 +80,37 @@ internal static class UiChecks
         Check(!changedSkills.GetProperty("dataUnchanged").GetBoolean()&&changedSkills.GetProperty("data")[0].GetProperty("effectPackets").GetInt32()==1,
             "Skill effects must invalidate the skill revision and update table counts.");
         Check(Reject(()=>ui.Invoke("skillDetail",new(){ActionType=1,ActionId=999999})),"Stale skill detail requests must fail clearly.");
+        ingress.Add(new(){SessionId=ingress.SessionId,Stamp=stamp,Type="StartCasting",Source=0x40000001,ActionType=1,ActionId=900002,CastSeconds=3});
+        recorder.Drain();
+        var baseline=WebUiController.Serialize(ui.Invoke("snapshot",new(){Page="skills",AcceptDelta=true}));
+        Check(!baseline.GetProperty("dataDelta").GetBoolean()&&baseline.GetProperty("data").GetArrayLength()==2,
+            "The first delta-capable snapshot must contain the complete table.");
+        var baseRevision=baseline.GetProperty("dataRevision").GetString()!;
+        ingress.Add(new(){SessionId=ingress.SessionId,Stamp=stamp,Type="ActionEffect",Source=0x40000001,ActionType=1,ActionId=900001,Targets=[]});
+        recorder.Drain();
+        var delta=WebUiController.Serialize(ui.Invoke("snapshot",new(){Page="skills",AcceptDelta=true,DataRevision=baseRevision}));
+        Check(delta.GetProperty("dataDelta").GetBoolean()&&delta.GetProperty("deltaBaseRevision").GetString()==baseRevision&&
+            delta.GetProperty("data").GetArrayLength()==1&&delta.GetProperty("data")[0].GetProperty("action").GetProperty("id").GetUInt32()==900001,
+            "A single changed skill must transfer only that skill with an explicit base revision.");
+        var recovered=WebUiController.Serialize(ui.Invoke("snapshot",new(){Page="skills",AcceptDelta=true,DataRevision=baseRevision}));
+        Check(!recovered.GetProperty("dataDelta").GetBoolean()&&recovered.GetProperty("data").GetArrayLength()==2,
+            "A client missing the last response must recover through a full snapshot.");
+        ingress.Add(new(){SessionId=ingress.SessionId,Stamp=stamp,Type="StartCasting",Source=0x40000001,ActionType=1,ActionId=900003,CastSeconds=3});
+        recorder.Drain();
+        var inserted=WebUiController.Serialize(ui.Invoke("snapshot",new(){Page="skills",AcceptDelta=true,DataRevision=recovered.GetProperty("dataRevision").GetString()!}));
+        Check(inserted.GetProperty("dataDelta").GetBoolean()&&inserted.GetProperty("data").GetArrayLength()==1&&
+            inserted.GetProperty("data")[0].GetProperty("action").GetProperty("id").GetUInt32()==900003,
+            "Newly encountered skills must be included in deltas.");
+        ingress.Add(new(){SessionId=ingress.SessionId,Stamp=stamp,Type="ActionEffect",Source=0x40000001,ActionType=1,ActionId=900003,Targets=[]});
+        recorder.Drain();
+        var legacy=WebUiController.Serialize(ui.Invoke("snapshot",new(){Page="skills",DataRevision=inserted.GetProperty("dataRevision").GetString()!}));
+        Check(!legacy.GetProperty("dataDelta").GetBoolean()&&legacy.GetProperty("data").GetArrayLength()==3,
+            "Clients that do not opt into deltas must always receive full changed tables.");
+        recorder.Stop("切换增量场次",stamp,0,[]);
+        recorder.Start(Path.Combine(root,"fixture"),"增量新场次",stamp,0);
+        var newSession=WebUiController.Serialize(ui.Invoke("snapshot",new(){Page="skills",AcceptDelta=true,DataRevision=legacy.GetProperty("dataRevision").GetString()!}));
+        Check(!newSession.GetProperty("dataDelta").GetBoolean()&&newSession.GetProperty("data").GetArrayLength()==0,
+            "A session switch must clear the previous table rather than sending a delta.");
         recorder.Stop("检查完成",stamp,0,[]);
         foreach(var save in recorder.Saves)save.Task.GetAwaiter().GetResult();
         Console.WriteLine($"{checks} WebUI controller checks passed with synthetic data; no game or recording loaded.");
