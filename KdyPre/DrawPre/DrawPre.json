@@ -2,7 +2,7 @@
   "Author": "MewDust",
   "Name": "DrawPre",
   "InternalName": "DrawPre",
-  "AssemblyVersion": "0.1.0.18",
+  "AssemblyVersion": "0.1.0.19",
   "Description": "二次元风格游戏内WebUI，记录ARR技能、Helper作用和机制关联；依据显现及交换信号生成提前范围，支持分波与生命周期清图。",
   "Punchline": "ARR 绘制开发数据记录器",
   "ApplicableVersion": "any",

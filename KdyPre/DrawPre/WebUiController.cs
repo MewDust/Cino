@@ -23,7 +23,7 @@ internal sealed record UiSettings(bool AutoStartReplay,bool RecordPositions,bool
 internal sealed class WebUiController(Recorder recorder,Func<Dictionary<string,string>> capabilities,Func<long> nativeFailures,Configuration config,
     Func<string> status,Func<ClockStamp?> stamp,Action<string> start,Action stop,Action<string> mark,
     Action folder,Action saveConfig,Action<DraftOptions,string> generateDraft,Func<string> draftStatus,
-    Action draftFolder,Func<string> exportRoot)
+    Action draftFolder,Func<string> exportRoot,Action clear)
 {
     private string skillSession="",skillSnapshotRevision="";
     private readonly Dictionary<ulong,long> skillRowVersions=[];
@@ -39,6 +39,7 @@ internal sealed class WebUiController(Recorder recorder,Func<Dictionary<string,s
                 ?? throw new InvalidDataException("此技能已不在当前场次中。");
             case "start": start(Text(request.Text,160,"记录标题")); break;
             case "stop": stop(); break;
+            case "clear": clear();skillSession=skillSnapshotRevision="";skillRowVersions.Clear();break;
             case "mark": mark(Text(request.Text,300,"标记")); break;
             case "folder": folder(); break;
             case "draftFolder": draftFolder(); break;
@@ -117,6 +118,7 @@ internal sealed class WebUiController(Recorder recorder,Func<Dictionary<string,s
         };
         return new { version=typeof(WebUiController).Assembly.GetName().Version?.ToString()??"",status=status(),draftStatus=draftStatus(),
             isRecording=recorder.IsRecording,lastDirectory=recorder.LastDirectory,
+            canClear=recorder.IsRecording||recorder.EventCount>0||recorder.LastDirectory.Length>0,
             playback=new {inReplay=now?.InReplay??false,replayMs=now?.ReplayMs,paused=now?.Paused??false,speed=now?.Speed??1,title=now?.ReplayTitle??""},
             counts=new {events=recorder.EventCount,skills=recorder.Skills.Count,entities=recorder.EntityCount,live=recorder.LiveEntityCount,
                 dropped=recorder.Dropped,failures=recorder.ProcessingFailures,nativeFailures=nativeFailures(),

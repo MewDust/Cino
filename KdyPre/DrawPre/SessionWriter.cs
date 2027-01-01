@@ -8,7 +8,7 @@ namespace DrawPre;
 public sealed record SessionReport
 {
     public int SchemaVersion { get; init; } = 5;
-    public string PluginVersion { get; init; } = "0.1.0.18";
+    public string PluginVersion { get; init; } = "0.1.0.19";
     public string PlayerDataPolicy { get; init; } = "玩家侧不记录技能及独立实体/位置事件，只保留匿名点名、连线、状态/Buff；怪物技能目标列表、附带实体快照和原始参数中的玩家引用原样保留。";
     public string Label { get; init; } = "";
     public required ClockStamp Start { get; init; }

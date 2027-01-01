@@ -8,7 +8,7 @@ namespace DrawPre;
 internal sealed class MainWindow(Recorder recorder, NativeCapture native, Configuration config,
     Func<string> status, Func<ClockStamp?> stamp, Action<string> start, Action stop,
     Action<string> mark, Action folder, Action saveConfig, Action<DraftOptions, string> generateDraft,
-    Func<string> draftStatus, Action draftFolder) : IPluginUi
+    Func<string> draftStatus, Action draftFolder, Action clear) : IPluginUi
 {
     private bool open = true;
     private string label = "ARR";
@@ -55,6 +55,9 @@ internal sealed class MainWindow(Recorder recorder, NativeCapture native, Config
                 if (ImGui.Button("开始记录")) start(label);
             }
             else if (ImGui.Button("停止并保存")) stop();
+            ImGui.SameLine();
+            if (ImGui.Button("清空当前记录")) {clear();selected="";}
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("停止采集并清空本场缓存；已写入文件保留。");
             ImGui.SameLine();
             if (ImGui.Button("打开导出目录")) folder();
             ImGui.SameLine();

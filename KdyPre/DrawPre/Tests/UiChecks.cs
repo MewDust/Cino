@@ -10,10 +10,13 @@ internal static class UiChecks
         var root=Path.Combine(Path.GetTempPath(),"DrawPre-ui-checks",Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(root,"saved"));File.WriteAllText(Path.Combine(root,"saved","session.json"),"{}");
         var config=new Configuration();var ingress=new CaptureIngress();var recorder=new Recorder(new EmptyObjects(),()=>1,new TestCatalog(),ingress,config);
-        string? started=null,marked=null;var stops=0;var saves=0;var folders=0;var draftFolders=0;DraftOptions? generated=null;string? input=null;
+        string? started=null,marked=null;var stops=0;var saves=0;var clears=0;var folders=0;var draftFolders=0;DraftOptions? generated=null;string? input=null;
         var ui=new WebUiController(recorder,()=>new(){["StartCasting"]="已启用"},()=>0,config,()=>"就绪",()=>null,
             label=>started=label,()=>stops++,note=>marked=note,()=>folders++,()=>saves++,
-            (draft,source)=>{generated=draft;input=source;},()=>"待生成",()=>draftFolders++,()=>root);
+            (draft,source)=>{generated=draft;input=source;},()=>"待生成",()=>draftFolders++,()=>root,()=>{
+                if(recorder.IsRecording)recorder.Stop("合成清空前保留",new(DateTimeOffset.UnixEpoch,0,0,true,false,1,0,1,1,"合成清空"),0,[]);
+                recorder.ClearCurrent();clears++;
+            });
         var state=WebUiController.Serialize(ui.Invoke("snapshot",new()));
         Check(state.GetProperty("counts").GetProperty("events").GetInt32()==0,"Empty recorder snapshot must serialize without exposing live objects.");
         Check(state.TryGetProperty("settings",out var setting)&&!setting.GetProperty("recordPositions").Equals(default),"UI settings must use the camelCase wire contract.");
@@ -111,7 +114,32 @@ internal static class UiChecks
         var newSession=WebUiController.Serialize(ui.Invoke("snapshot",new(){Page="skills",AcceptDelta=true,DataRevision=legacy.GetProperty("dataRevision").GetString()!}));
         Check(!newSession.GetProperty("dataDelta").GetBoolean()&&newSession.GetProperty("data").GetArrayLength()==0,
             "A session switch must clear the previous table rather than sending a delta.");
-        recorder.Stop("检查完成",stamp,0,[]);
+        ingress.Add(new(){SessionId=ingress.SessionId,Stamp=stamp,Type="StartCasting",Source=0x40000001,ActionType=1,ActionId=900001,CastSeconds=3});
+        recorder.Drain();
+        var beforeClear=WebUiController.Serialize(ui.Invoke("snapshot",new(){Page="skills",AcceptDelta=true}));
+        var oldGeneration=ingress.SessionId;var oldDirectory=recorder.LastDirectory;
+        var refused=false;try{recorder.ClearCurrent();}catch(InvalidOperationException){refused=true;}
+        Check(refused&&recorder.IsRecording&&recorder.Skills.Count==1,"A recording must not be detached from its writer by clearing it directly.");
+        ui.Invoke("clear",new());
+        Check(clears==1&&!recorder.IsRecording&&ingress.SessionId==0&&recorder.EventCount==0&&recorder.LastDirectory.Length==0,
+            "Clear must stop admission, stop the current session, and reset current counters and directory.");
+        var empty=recorder.CreateDraftSnapshot();
+        Check(recorder.Skills.Count==0&&!recorder.Recent.Any()&&recorder.EntityCount==0&&recorder.HelperSnapshot(true).Length==0&&
+            empty.Skills.Length==0&&empty.EObjs.Length==0&&empty.Statuses.Length==0&&empty.Environments.Length==0,
+            "Clearing must remove both display rows and the complete draft evidence caches.");
+        var cleared=WebUiController.Serialize(ui.Invoke("snapshot",new(){Page="skills",AcceptDelta=true,DataRevision=beforeClear.GetProperty("dataRevision").GetString()!}));
+        Check(!cleared.GetProperty("canClear").GetBoolean()&&!cleared.GetProperty("dataDelta").GetBoolean()&&cleared.GetProperty("data").GetArrayLength()==0,
+            "Clear must invalidate incremental rows and disable the empty-session clear button.");
+        foreach(var save in recorder.Saves)save.Task.GetAwaiter().GetResult();
+        Check(File.Exists(Path.Combine(oldDirectory,"session.json"))&&File.ReadAllText(Path.Combine(oldDirectory,"events.jsonl")).Contains("900001"),
+            "Clearing must preserve the previously recorded events and finalize their original files.");
+        recorder.Start(Path.Combine(root,"fixture"),"清空后新场次",stamp,0);
+        ingress.Add(new(){SessionId=oldGeneration,Stamp=stamp,Type="StartCasting",Source=0x40000001,ActionType=1,ActionId=900002,CastSeconds=3});
+        recorder.Drain();
+        Check(ingress.SessionId>oldGeneration&&recorder.Skills.Count==0,"Late callbacks from the cleared generation must not enter a restarted recording.");
+        ui.Invoke("clear",new());ui.Invoke("clear",new());
+        Check(!recorder.IsRecording&&recorder.EventCount==0&&recorder.CreateDraftSnapshot().Skills.Length==0,
+            "Repeated clearing must remain harmless after the recording is already empty.");
         foreach(var save in recorder.Saves)save.Task.GetAwaiter().GetResult();
         Console.WriteLine($"{checks} WebUI controller checks passed with synthetic data; no game or recording loaded.");
     }

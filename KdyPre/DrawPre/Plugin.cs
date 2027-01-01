@@ -39,14 +39,14 @@ public sealed class Plugin : IDalamudPlugin
         recorder = new(objects, () => client.TerritoryType, catalog, ingress, config);
         native = new(interop, ingress, log);
         var fallback = new MainWindow(recorder, native, config, () => status, () => lastStamp, Start, Stop, Mark, OpenFolder, SaveConfig,
-            GenerateDraft, () => draftStatus, OpenDraftFolder);
+            GenerateDraft, () => draftStatus, OpenDraftFolder, ClearCurrent);
         var controller=new WebUiController(recorder,()=>native.Capabilities,()=>native.Failures,config,()=>status,()=>lastStamp,Start,Stop,Mark,OpenFolder,SaveConfig,
-            GenerateDraft,()=>draftStatus,OpenDraftFolder,()=>ExportRoot);
+            GenerateDraft,()=>draftStatus,OpenDraftFolder,()=>ExportRoot,ClearCurrent);
         window=PluginUiFactory.Create(pi,controller,fallback,log);
         try
         {
             commands.AddHandler("/drawpre", new CommandInfo(OnCommand)
-            { HelpMessage = "DrawPre：start [标题] 开始；stop 保存；mark [备注] 标记；draft [中文名/ID] 生成KDY草稿；folder 打开目录" });
+            { HelpMessage = "DrawPre：start [标题] 开始；stop 保存；clear 清空本场；mark [备注] 标记；draft [中文名/ID] 生成KDY草稿；folder 打开目录" });
             pi.UiBuilder.Draw += window.Draw;
             pi.UiBuilder.OpenMainUi += window.Open;
             pi.UiBuilder.OpenConfigUi += window.Open;
@@ -81,6 +81,19 @@ public sealed class Plugin : IDalamudPlugin
         if (!recorder.IsRecording) return;
         Finish("手动停止", ReplayClock.Read());
         status = "已停止，正在保存";
+    }
+
+    private void ClearCurrent()
+    {
+        var stamp=lastStamp??ReplayClock.Read();
+        if(recorder.IsRecording)Finish("清空当前记录前保留",stamp);
+        recorder.ClearCurrent();
+        replayLatch=stamp.InReplay;replayMissingSince=null;updateFailures=0;
+        // A draft already running owns an independent snapshot and may finish on disk.
+        // Its completion must not restore the cleared session's output into this UI.
+        draftTaskReported=true;lastDraftDirectory="";
+        draftStatus="当前记录已清空，可重新记录或选择历史文件生成草稿";
+        status="当前记录已清空；已写入文件保留，可重新开始记录";
     }
 
     private void Mark(string note) => recorder.Mark(ReplayClock.Read(), string.IsNullOrWhiteSpace(note) ? "手动标记" : note);
@@ -131,6 +144,7 @@ public sealed class Plugin : IDalamudPlugin
         {
             case "start": Start(split.Length > 1 ? split[1] : "ARR"); break;
             case "stop": Stop(); break;
+            case "clear": ClearCurrent(); break;
             case "mark": Mark(split.Length > 1 ? split[1] : "手动标记"); break;
             case "folder": OpenFolder(); break;
             case "draft": GenerateDraft(new() { SkillFilter = split.Length > 1 ? split[1] : "" }, ""); window.Open(); break;
@@ -170,7 +184,7 @@ public sealed class Plugin : IDalamudPlugin
                     status = "保存失败：" + save.Task.Exception?.GetBaseException().Message;
                     log.Error(save.Task.Exception!, "DrawPre save failed");
                 }
-                else if (!recorder.IsRecording) status = "已保存：" + save.Directory;
+                else if (!recorder.IsRecording&&save.Directory==recorder.LastDirectory) status = "已保存：" + save.Directory;
             }
             if (draftTask is { IsCompleted: true } && !draftTaskReported)
             {

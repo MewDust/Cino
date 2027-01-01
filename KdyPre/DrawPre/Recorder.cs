@@ -69,6 +69,20 @@ internal sealed class Recorder
     public List<(string Directory, Task Task)> Saves { get; } = [];
     public void ReportFailure() => processingFailures++;
 
+    public void ClearCurrent()
+    {
+        if(IsRecording)throw new InvalidOperationException("请先结束当前采集再清空。");
+        ingress.Activate(0);
+        while(ingress.TryRead(out _)) { }
+        live.Clear();latest.Clear();allEntities.Clear();tethers.Clear();skills.Clear();recent.Clear();privacy.Reset();
+        draft.Reset("",0);helperSnapshot=[];nextHelperSnapshot=0;
+        LastDirectory="";start=playbackContext=null;clock=null;label="";territory=0;sawReplay=false;
+        sequence=entityCounter=nextScan=processingFailures=SkillRevision=0;
+        droppedStart=ingress.Dropped;failuresStart=0;
+        // Retain save tasks and the monotonically increasing ingress generation.
+        // Old writers finish independently; old native callbacks cannot enter a new session.
+    }
+
     public Recorder(IObjectTable objects, Func<uint> territoryId, IActionCatalog catalog, CaptureIngress ingress, Configuration config)
     {
         this.objects = objects; this.territoryId = territoryId; this.catalog = catalog; this.ingress = ingress; this.config = config;

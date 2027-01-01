@@ -12,7 +12,7 @@
     type:['ActionEffect','StartCasting','Tether','TargetIcon','EnvControl','StatusAddObserved'][i%6],
     action:i%6<2?skills[i%skills.length].action:null,id:i%6===2?207:i%6===3?101:null,sourceId:'NPC_TEST',targetId:i%6===2?'NPC_TEST_2':'Player_01',
     note:i%6===4?'合成盘面激活信号':'合成机制线索',environment:i%6===4?{index:2,eventId:900301,state:1,timelineIndex:2}:null}));
-  const data={version:'0.1.0.18',status:'就绪 · 界面预览使用合成数据',draftStatus:'可使用当前记录或选择保存的记录生成草稿。',isRecording:false,lastDirectory:'C:/DrawPre/SyntheticRecording',
+  const data={version:'0.1.0.19',status:'就绪 · 界面预览使用合成数据',draftStatus:'可使用当前记录或选择保存的记录生成草稿。',isRecording:false,canClear:true,lastDirectory:'C:/DrawPre/SyntheticRecording',
     playback:{inReplay:true,replayMs:163500,paused:false,speed:1,title:'合成回放 · 界面预览'},
     counts:{events:2468,skills:rowCount,entities:46,live:12,dropped:0,failures:0,nativeFailures:0,draftSkills:rowCount,eobjs:3,mechanics:18},
     settings:{autoStartReplay:false,recordPositions:true,recordStatuses:true,positionIntervalMs:200,exportDirectory:''}};
@@ -52,8 +52,14 @@
       const json=JSON.stringify(response);wireBytes+=new TextEncoder().encode(json).byteLength;
       return JSON.parse(json);
     }
-    if(name==='start'){data.isRecording=true;data.status=`记录中：${payload.text}`;}
+    if(name==='start'){data.isRecording=true;data.canClear=true;data.lastDirectory='C:/DrawPre/SyntheticRecording';data.status=`记录中：${payload.text}`;}
     if(name==='stop'){data.isRecording=false;data.status='已保存：C:/DrawPre/SyntheticRecording';}
+    if(name==='clear'){
+      data.isRecording=false;data.canClear=false;data.lastDirectory='';
+      data.status='当前记录已清空；已写入文件保留，可重新开始记录';data.draftStatus='当前记录已清空，可重新记录或选择历史文件生成草稿';
+      for(const key of Object.keys(data.counts))data.counts[key]=0;
+      skills.length=events.length=helpers.length=eobjs.length=0;skillRevision++;lastSkillRevision='';skillVersions.clear();
+    }
     if(name==='mark'){data.counts.events++;data.status='合成标记已添加';}
     if(name==='draft')data.draftStatus='已生成 80 个技能入口，其中 9 个有基础绘制候选：C:/DrawPre/SyntheticRecording/KdyDrafts/Example.cs';
     if(name==='settings')data.settings={...payload.settings};

@@ -1,4 +1,4 @@
-import './vendor/uimoe/uimoe.js';
+import { burst } from './vendor/uimoe/uimoe.js';
 
 const $ = id => document.getElementById(id);
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -41,6 +41,25 @@ const setHidden=(id,on)=>{const el=$(id);if(el.hidden!==!!on)el.hidden=!!on;};
 function setMarkup(id,markup){if(markupCache.get(id)!==markup){markupCache.set(id,markup);$(id).innerHTML=markup;}}
 let scrollingUntil=0,scrollIdleTimer,pendingSnapshot=null,pollQueued=false,pollTimer=0,hostUnsubscribe,lastUiVisible=null;
 let heroVisible=true,preparingUi=true;
+const buttonBursts=new Set(),reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
+let lastButtonBurst=-Infinity;
+function clearButtonBursts(){
+  if(!buttonBursts.size)return;
+  for(const particle of document.querySelectorAll('.moe-burst__p')){
+    for(const animation of particle.getAnimations())animation.cancel();
+    particle.remove();
+  }
+}
+// Capture enabled controls before their own handlers temporarily disable them.
+// One delegated listener also covers detail/pagination buttons created later.
+document.addEventListener('click',event=>{
+  const button=event.target instanceof Element?event.target.closest('button'):null;
+  if(!button||!button.closest('.app-shell,.detail-drawer')||button.matches(':disabled,[aria-disabled="true"]')||
+    stopped||!uiVisible()||reducedMotion.matches||buttonBursts.size>=3)return;
+  const now=performance.now();if(now-lastButtonBurst<80)return;lastButtonBurst=now;
+  const effect=burst(event.detail===0?button:event,{shapes:['heart','star','sparkle'],count:10,spread:68,size:19,duration:650});
+  buttonBursts.add(effect);effect.finally(()=>buttonBursts.delete(effect));
+},true);
 const setFlag=(el,name,on)=>{if(el.hasAttribute(name)!==!!on)el.toggleAttribute(name,!!on);};
 function updateHeroCounter(force=false){
   if(page!=='overview'||(!force&&!heroVisible)||!snapshot)return;
@@ -58,6 +77,7 @@ if(typeof IntersectionObserver!=='undefined'){
 }
 const isScrolling=()=>performance.now()<scrollingUntil;
 document.addEventListener('scroll',()=>{
+  clearButtonBursts();
   scrollingUntil=performance.now()+180;
   setFlag(document.body,'data-scroll-busy',true);
   clearTimeout(pollTimer);pollTimer=0;
@@ -80,6 +100,7 @@ function schedulePoll(delay){
 }
 function wakeUi(){
   const visible=uiVisible();setFlag(document.body,'data-ui-hidden',!visible);
+  if(!visible)clearButtonBursts();
   // The host also emits position/focus changes while moving a window. These
   // must not turn native window dragging into a stream of forced snapshots.
   if(visible===lastUiVisible)return;
@@ -162,11 +183,19 @@ async function run(command,payload,button) {
     else if(command==='mark'){toast('标记已添加');$('mark-note').value='';}
     else if(command==='start')toast('开始收集本场线索');
     else if(command==='stop')toast('已停止，正在保存');
+    else if(command==='clear'){
+      pollEpoch++;pendingSnapshot=null;tableRevision=tableSignature='';rows=[];filtered=[];tablePage=0;
+      closeDetail();detail=returnFocus=null;
+      $('detail-json').textContent='';$('data-table').tBodies[0].replaceChildren();tableNodes.clear();
+      if($('draft-source').value===snapshot?.lastDirectory){$('draft-source').value='';storeDraft();}
+      snapshot=null;
+      $('mark-note').value='';toast('当前记录已清空，已写入文件保留');
+    }
     $('error-banner').hidden=true;
   } catch(error){toast(error.message,true);}
   finally {busy=false;if(button){button.disabled=false;button.classList.remove('busy');}await poll(true);}
 }
-let polling=false;
+let polling=false,pollEpoch=0;
 let tableSignature='';
 let tableRevision='';
 function applySnapshot(data,force=false){
@@ -195,15 +224,15 @@ async function poll(force=false) {
   if(!window.dalamud?.invoke){setMarkup('connection','<i></i>等待游戏连接');setClass('connection','offline',true);schedulePoll(5000);return;}
   polling=true;
   try {
-    const requestedPage=page;
+    const requestedPage=page,requestedEpoch=pollEpoch;
     const data=await invoke('snapshot',{page:requestedPage,dataRevision:tableRevision,acceptDelta:true});
     connected=true;setMarkup('connection','<i></i>已连接');setClass('connection','offline',false);
-    if(requestedPage===page&&uiVisible()){if(!force&&isScrolling())pendingSnapshot=data;else applySnapshot(data,force);}
+    if(requestedPage===page&&requestedEpoch===pollEpoch&&uiVisible()){if(!force&&isScrolling())pendingSnapshot=data;else applySnapshot(data,force);}
     setHidden('error-banner',true);
   } catch(error){connected=false;setMarkup('connection','<i></i>连接中断');setClass('connection','offline',true);setText('error-banner',error.message);setHidden('error-banner',false);}
   finally{polling=false;if(pollQueued){pollQueued=false;queueMicrotask(()=>poll(true));}else schedulePoll();}
 }
-window.addEventListener('beforeunload',()=>{stopped=true;clearTimeout(pollTimer);clearTimeout(scrollIdleTimer);hostUnsubscribe?.();});
+window.addEventListener('beforeunload',()=>{stopped=true;clearButtonBursts();clearTimeout(pollTimer);clearTimeout(scrollIdleTimer);hostUnsubscribe?.();});
 
 function renderSnapshot(data) {
   const c=data.counts??{},p=data.playback??{};
@@ -219,6 +248,7 @@ function renderSnapshot(data) {
     setText('recording-state',data.isRecording?'● 记录中':'准备就绪');setClass('recording-state','recording',data.isRecording);
     for(const id of ['record-toggle','hero-record-toggle']){setText(id,data.isRecording?'■ 停止并保存':'● 开始记录');setClass(id,'stop',data.isRecording);}
     setDisabled('add-mark',!data.isRecording);setDisabled('session-label',data.isRecording);
+    setDisabled('clear-recording',busy||!data.canClear);
     setText('capture-health',c.dropped||c.failures?`丢失 ${number(c.dropped)} · 异常 ${number(c.failures)}`:'采集状态正常');
     setClass('capture-health','warning',!!(c.dropped||c.failures));
     setMarkup('stats',[
@@ -306,10 +336,12 @@ $('previous-page').addEventListener('click',()=>{tablePage=Math.max(0,tablePage-
 $('next-page').addEventListener('click',()=>{tablePage++;renderTable();});
 $('data-table').addEventListener('click',event=>{const b=event.target.closest('[data-detail]');if(b)showDetail(filtered[tablePage*pageSize+Number(b.dataset.detail)],b);});
 async function showDetail(value,button) {
+  const requestedEpoch=pollEpoch;
   if(['events','mechanics','skills'].includes(page)){
     try{value=page==='skills'?await invoke('skillDetail',{actionId:value.action.id,actionType:value.action.actionType}):await invoke('detail',{sequence:value.sequence});}
     catch(error){toast(error.message,true);return;}
   }
+  if(requestedEpoch!==pollEpoch)return;
   detail=value;returnFocus=button;$('detail-json').textContent=JSON.stringify(value,null,2);
   $('detail-title').textContent=value.action?.nameZh||value.name||value.object?.name||'线索详情';
   $('detail-backdrop').hidden=false;$('detail-drawer').hidden=false;$('close-detail').focus();
@@ -330,6 +362,7 @@ $('copy-detail').addEventListener('click',async()=>{
 for(const id of ['record-toggle','hero-record-toggle'])$(id).addEventListener('click',()=>run(snapshot?.isRecording?'stop':'start',{text:$('session-label').value},$(id)));
 $('add-mark').addEventListener('click',()=>run('mark',{text:$('mark-note').value},$('add-mark')));
 $('close-window').addEventListener('click',()=>invoke('close').catch(error=>toast(error.message,true)));
+$('clear-recording').addEventListener('click',()=>run('clear',{},$('clear-recording')));
 
 function fillSettings(settings) {
   $('setting-auto').checked=settings.autoStartReplay;$('setting-positions').checked=settings.recordPositions;$('setting-statuses').checked=settings.recordStatuses;

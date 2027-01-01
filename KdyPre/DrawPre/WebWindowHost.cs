@@ -16,7 +16,7 @@ internal sealed class WebWindowHost : IPluginUi
     private bool disposed;
     private bool pageReady;
     private static readonly JsonSerializerOptions CommandJson=new(JsonFormat.Compact){PropertyNameCaseInsensitive=true};
-    private static readonly string[] Commands=["snapshot","detail","skillDetail","start","stop","mark","folder","draftFolder","draft","settings","recordings"];
+    private static readonly string[] Commands=["snapshot","detail","skillDetail","start","stop","clear","mark","folder","draftFolder","draft","settings","recordings"];
 
     public WebWindowHost(IDalamudPluginInterface pi,IWebViewProvider provider,IFramework framework,IPluginLog log,WebUiController controller)
     {
