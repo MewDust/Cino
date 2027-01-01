@@ -39,25 +39,59 @@ const setClass=(id,name,on)=>{const el=$(id);if(el.classList.contains(name)!==!!
 const setDisabled=(id,on)=>{const el=$(id);if(el.disabled!==!!on)el.disabled=!!on;};
 const setHidden=(id,on)=>{const el=$(id);if(el.hidden!==!!on)el.hidden=!!on;};
 function setMarkup(id,markup){if(markupCache.get(id)!==markup){markupCache.set(id,markup);$(id).innerHTML=markup;}}
-let scrollingUntil=0,scrollIdleTimer,pendingSnapshot=null,pollQueued=false;
+let scrollingUntil=0,scrollIdleTimer,pendingSnapshot=null,pollQueued=false,pollTimer=0,hostUnsubscribe,lastUiVisible=null;
+let heroVisible=true;
+const setFlag=(el,name,on)=>{if(el.hasAttribute(name)!==!!on)el.toggleAttribute(name,!!on);};
+function updateHeroCounter(){
+  if(page!=='overview'||!heroVisible||!snapshot)return;
+  const counter=$('hero-event-counter'),value=String(snapshot.counts?.events??0);
+  if(counter.getAttribute('value')!==value)counter.setAttribute('value',value);
+}
+if(typeof IntersectionObserver!=='undefined'){
+  const motionObserver=new IntersectionObserver(entries=>{
+    for(const entry of entries){
+      setFlag(entry.target,'data-motion-paused',!entry.isIntersecting);
+      if(entry.target.classList.contains('hero')){heroVisible=entry.isIntersecting;if(heroVisible)updateHeroCounter();}
+    }
+  });
+  document.querySelectorAll('.hero,moe-neko').forEach(el=>motionObserver.observe(el));
+}
 const isScrolling=()=>performance.now()<scrollingUntil;
 document.addEventListener('scroll',()=>{
   scrollingUntil=performance.now()+180;
+  setFlag(document.body,'data-scroll-busy',true);
+  clearTimeout(pollTimer);pollTimer=0;
   clearTimeout(scrollIdleTimer);
   scrollIdleTimer=setTimeout(()=>{
+    setFlag(document.body,'data-scroll-busy',false);
     if(pendingSnapshot){const data=pendingSnapshot;pendingSnapshot=null;applySnapshot(data);}
-    poll();
+    schedulePoll(0);
   },200);
 },{capture:true,passive:true});
-// The acrylic region is the fixed rounded shell, never a moving table/card.
-let regionRefreshPending=false;
-function refreshGlassRegion(){
-  if(regionRefreshPending)return;
-  regionRefreshPending=true;
-  requestAnimationFrame(()=>{regionRefreshPending=false;window.dalamud?.refreshRegions?.();});
+function uiVisible(){
+  const host=window.dalamud?.window?.getSnapshot?.();
+  return !document.hidden&&(!host||(host.isOpen&&!host.isHidden&&host.isVisible!==false));
 }
-window.addEventListener('resize',refreshGlassRegion);
-document.fonts?.ready.then(refreshGlassRegion);
+function schedulePoll(delay){
+  clearTimeout(pollTimer);pollTimer=0;
+  if(stopped||!uiVisible()||isScrolling())return;
+  const interval=delay??(snapshot?.isRecording?1000:['draft','settings'].includes(page)?5000:3000);
+  pollTimer=setTimeout(()=>{pollTimer=0;poll();},interval);
+}
+function wakeUi(){
+  const visible=uiVisible();setFlag(document.body,'data-ui-hidden',!visible);
+  // The host also emits position/focus changes while moving a window. These
+  // must not turn native window dragging into a stream of forced snapshots.
+  if(visible===lastUiVisible)return;
+  lastUiVisible=visible;
+  if(visible)poll(true);else{clearTimeout(pollTimer);pollTimer=0;pendingSnapshot=null;}
+}
+function attachHostVisibility(){
+  if(!hostUnsubscribe&&window.dalamud?.window?.subscribe)hostUnsubscribe=window.dalamud.window.subscribe(wakeUi);
+}
+document.addEventListener('visibilitychange',wakeUi);
+window.addEventListener('dalamud:ready',()=>{attachHostVisibility();wakeUi();});
+attachHostVisibility();
 // Native Dalamud dragging already excludes buttons, inputs, selects and links.
 // Labels/summary keep their default click actions; scrollbar drags must reach
 // Chromium without reaching its document-level native window-drag listener.
@@ -82,9 +116,13 @@ function navHtml() {
 $('navigation').innerHTML=navHtml();
 
 function navigate(next) {
-  if (!pages[next]) return;
+  if (!pages[next]||next===page) return;
   page=next;tableRevision='';tableSignature='';pendingSnapshot=null;tablePage=0;$('search').value='';
-  $('navigation').innerHTML=navHtml();
+  $('navigation').querySelectorAll('[data-nav]').forEach(button=>{
+    const active=button.dataset.nav===page;
+    if(button.classList.contains('active')!==active)button.classList.toggle('active',active);
+    button.setAttribute('aria-current',active?'page':'false');
+  });
   $('page-title').innerHTML=`${escape(pages[page][0])}<span>✧</span>`;
   $('page-kicker').textContent=`WORKSPACE / ${pages[page][1]}`;
   $('page-description').textContent=pages[page][2];
@@ -94,7 +132,6 @@ function navigate(next) {
   $('event-filter').hidden=!['events','mechanics'].includes(page);
   $('event-filter').value='all';
   $('main').scrollTop=0;
-  refreshGlassRegion();
   if(!special){rows=[];renderTable();}
   poll(true);
 }
@@ -146,22 +183,20 @@ function applySnapshot(data,force=false){
 }
 async function poll(force=false) {
   if(polling){if(force)pollQueued=true;return;}
-  if(stopped||(!force&&(document.hidden||isScrolling())))return;
-  const host=window.dalamud?.window?.getSnapshot?.();
-  if(!force&&host&&(!host.isOpen||host.isHidden))return;
-  if(!window.dalamud?.invoke){setMarkup('connection','<i></i>等待游戏连接');setClass('connection','offline',true);return;}
+  if(stopped||!uiVisible()||(!force&&isScrolling()))return;
+  clearTimeout(pollTimer);pollTimer=0;
+  if(!window.dalamud?.invoke){setMarkup('connection','<i></i>等待游戏连接');setClass('connection','offline',true);schedulePoll(5000);return;}
   polling=true;
   try {
     const requestedPage=page;
     const data=await invoke('snapshot',{page:requestedPage,dataRevision:tableRevision});
     connected=true;setMarkup('connection','<i></i>已连接');setClass('connection','offline',false);
-    if(requestedPage===page){if(!force&&isScrolling())pendingSnapshot=data;else applySnapshot(data,force);}
+    if(requestedPage===page&&uiVisible()){if(!force&&isScrolling())pendingSnapshot=data;else applySnapshot(data,force);}
     setHidden('error-banner',true);
   } catch(error){connected=false;setMarkup('connection','<i></i>连接中断');setClass('connection','offline',true);setText('error-banner',error.message);setHidden('error-banner',false);}
-  finally{polling=false;if(pollQueued){pollQueued=false;queueMicrotask(()=>poll(true));}}
+  finally{polling=false;if(pollQueued){pollQueued=false;queueMicrotask(()=>poll(true));}else schedulePoll();}
 }
-setInterval(()=>poll(),1000);
-window.addEventListener('beforeunload',()=>{stopped=true;});
+window.addEventListener('beforeunload',()=>{stopped=true;clearTimeout(pollTimer);clearTimeout(scrollIdleTimer);hostUnsubscribe?.();});
 
 function renderSnapshot(data) {
   const c=data.counts??{},p=data.playback??{};
@@ -172,8 +207,7 @@ function renderSnapshot(data) {
   setClass('playback-badge','playing',p.inReplay);
   if(page==='interfaces')setText('table-hint',`原生异常 ${number(c.nativeFailures??0)} · 本场异常 ${number(c.failures??0)}`);
   if(page==='overview'){
-    const counter=$('hero-event-counter');
-    if(counter.getAttribute('value')!==String(c.events??0))counter.setAttribute('value',String(c.events??0));
+    updateHeroCounter();
     setText('capture-status',data.status);
     setText('recording-state',data.isRecording?'● 记录中':'准备就绪');setClass('recording-state','recording',data.isRecording);
     for(const id of ['record-toggle','hero-record-toggle']){setText(id,data.isRecording?'■ 停止并保存':'● 开始记录');setClass(id,'stop',data.isRecording);}
@@ -239,8 +273,8 @@ $('previous-page').addEventListener('click',()=>{tablePage=Math.max(0,tablePage-
 $('next-page').addEventListener('click',()=>{tablePage++;renderTable();});
 $('data-table').addEventListener('click',event=>{const b=event.target.closest('[data-detail]');if(b)showDetail(filtered[tablePage*pageSize+Number(b.dataset.detail)],b);});
 async function showDetail(value,button) {
-  if(['events','mechanics'].includes(page)){
-    try{value=await invoke('detail',{sequence:value.sequence});}
+  if(['events','mechanics','skills'].includes(page)){
+    try{value=page==='skills'?await invoke('skillDetail',{actionId:value.action.id,actionType:value.action.actionType}):await invoke('detail',{sequence:value.sequence});}
     catch(error){toast(error.message,true);return;}
   }
   detail=value;returnFocus=button;$('detail-json').textContent=JSON.stringify(value,null,2);
@@ -295,7 +329,6 @@ const themes=new Set(['sakura','mint','sora','lemon','lavender','peach','yoru'])
 function applyTheme(theme,save=false){
   if(!themes.has(theme))return;
   $('theme').value=theme;document.documentElement.dataset.moeTheme=theme;
-  refreshGlassRegion();
   document.querySelectorAll('[data-theme]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.theme===theme)));
   if(save)try{localStorage.setItem('drawpre.stickerTheme',theme);}catch{/* Current theme remains active without storage. */}
 }

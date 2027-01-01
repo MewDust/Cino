@@ -2,14 +2,15 @@
 (() => {
   const calls=[];
   const query=new URLSearchParams(location.search),rowCount=query.has('perf')?600:80;
-  let snapshotPolls=0,fullTables=0,mutations=0,hiddenOverviewMutations=0;
+  let snapshotPolls=0,fullTables=0,mutations=0,hiddenOverviewMutations=0,resetAt=performance.now();
+  const hostState={isOpen:true,isHidden:false,isVisible:true},hostListeners=new Set();
   const skills=Array.from({length:rowCount},(_,i)=>({action:{id:900001+i,actionType:1,nameZh:['流光回旋','花雨散落','星屑涟漪','薄暮之环','月色回响','以太波动'][i%6]+(i>5?` · ${i+1}`:''),
     castType:[13,2,12,10][i%4],effectRangeRaw:35,xAxisModifierRaw:10,shape:{shape:['扇形','圆形','矩形','月环'][i%4],length:i%4===2?40:null,width:i%4===2?10:null,radius:i%4===2?null:20,innerRadius:i%4===3?5:null,angleDegrees:i%4===0?90:null,basis:'合成界面测试数据'}},casts:3+i%4,effectPackets:3+i%4,lengthCandidates:i%4===2?[40]:[],widthCandidates:i%4===2?[10]:[],radiusCandidates:i%4===2?[]:[20]}));
   const events=Array.from({length:rowCount},(_,i)=>({sequence:2468-i,segment:1,replayMs:163500-i*700,
     type:['ActionEffect','StartCasting','Tether','TargetIcon','EnvControl','StatusAddObserved'][i%6],
     action:i%6<2?skills[i%skills.length].action:null,id:i%6===2?207:i%6===3?101:null,sourceId:'NPC_TEST',targetId:i%6===2?'NPC_TEST_2':'Player_01',
     note:i%6===4?'合成盘面激活信号':'合成机制线索',environment:i%6===4?{index:2,eventId:900301,state:1,timelineIndex:2}:null}));
-  const data={version:'0.1.0.15',status:'就绪 · 界面预览使用合成数据',draftStatus:'可使用当前记录或选择保存的记录生成草稿。',isRecording:false,lastDirectory:'C:/DrawPre/SyntheticRecording',
+  const data={version:'0.1.0.16',status:'就绪 · 界面预览使用合成数据',draftStatus:'可使用当前记录或选择保存的记录生成草稿。',isRecording:false,lastDirectory:'C:/DrawPre/SyntheticRecording',
     playback:{inReplay:true,replayMs:163500,paused:false,speed:1,title:'合成回放 · 界面预览'},
     counts:{events:2468,skills:rowCount,entities:46,live:12,dropped:0,failures:0,nativeFailures:0,draftSkills:rowCount,eobjs:3,mechanics:18},
     settings:{autoStartReplay:false,recordPositions:true,recordStatuses:true,positionIntervalMs:200,exportDirectory:''}};
@@ -17,7 +18,7 @@
     {dataId:900202,name:'交换 Helper',roles:['环境危险区交换/连线前置信号'],actionIds:[],relatedRangeIds:[900003],tetherIds:[207],relationSamples:2,evidence:'合成：双方DataId、位置与连线共同对应后续危险格。'}];
   const eobjs=[{object:{dataId:900301,name:'以太结晶',layoutId:70001,eventState:2},states:[1,2],instances:4,ranges:[{action:{id:900005,nameZh:'月色回响'},association:'来源实体直接关联',directAssociation:true}]}];
   window.__drawpreCalls=calls;window.__drawpreMock=data;
-  window.dalamud={invoke:async(command,payload={})=>{
+  window.dalamud={window:{getSnapshot:()=>({...hostState}),subscribe:fn=>{hostListeners.add(fn);return()=>hostListeners.delete(fn);}},invoke:async(command,payload={})=>{
     calls.push({command,payload});
     const name=command.replace('drawpre.','');
     if(name==='snapshot'){
@@ -36,6 +37,7 @@
     if(name==='settings')data.settings={...payload.settings};
     if(name==='recordings')return {ok:true,data:[{name:'合成记录 · 仅供UI检查',path:'C:/DrawPre/SyntheticRecording',saved:true}]};
     if(name==='detail')return {ok:true,data:{...events.find(e=>e.sequence===payload.sequence),rawParameters:{synthetic:true,note:'仅在点击详情时读取完整事件'}}};
+    if(name==='skillDetail')return {ok:true,data:skills.find(s=>s.action.id===payload.actionId&&s.action.actionType===payload.actionType)};
     return {ok:true,data:{accepted:true,status:data.status,draftStatus:data.draftStatus}};
   }};
   document.addEventListener('DOMContentLoaded',()=>{
@@ -43,17 +45,27 @@
     if(query.has('perf')){
       const panel=document.createElement('div');panel.id='perf-panel';panel.setAttribute('data-dalamud-no-drag','');
       panel.style.cssText='position:fixed;bottom:36px;left:205px;z-index:1000;background:#fff9df;color:#342738;border:2px solid #5b3a5e;border-radius:8px;padding:7px 10px;font:11px monospace';
-      panel.innerHTML='<output id="perf-output"></output> <button id="perf-reset" type="button">重置统计</button>';
+      panel.innerHTML='<output id="perf-output"></output> <button id="perf-reset" type="button">重置统计</button> <button id="perf-hide" type="button">隐藏窗口（合成）</button> <button id="perf-move" type="button">模拟窗口位置通知</button>';
       document.body.append(panel);
       const observer=new MutationObserver(records=>{
         mutations+=records.length;
         hiddenOverviewMutations+=records.filter(r=>document.querySelector('#page-overview').hidden&&r.target instanceof Element&&r.target.closest('#page-overview')).length;
       });
       observer.observe(document.querySelector('.app-shell'),{subtree:true,childList:true,characterData:true,attributes:true});
-      panel.querySelector('button').addEventListener('click',()=>{snapshotPolls=fullTables=mutations=hiddenOverviewMutations=0;});
+      panel.querySelector('#perf-reset').addEventListener('click',()=>{snapshotPolls=fullTables=mutations=hiddenOverviewMutations=0;resetAt=performance.now();});
+      panel.querySelector('#perf-hide').addEventListener('click',event=>{
+        hostState.isHidden=!hostState.isHidden;hostState.isVisible=!hostState.isHidden;
+        event.target.textContent=hostState.isHidden?'显示窗口（合成）':'隐藏窗口（合成）';
+        for(const fn of hostListeners)fn({...hostState});
+      });
+      panel.querySelector('#perf-move').addEventListener('click',()=>{
+        for(let i=0;i<100;i++)for(const fn of hostListeners)fn({...hostState,position:{x:i,y:i}});
+      });
       setInterval(()=>{
         const filters=[...document.querySelectorAll('.app-shell,.titlebar,.sidebar,.moe-card,.app-footer,.detail-backdrop,.detail-drawer')].filter(el=>getComputedStyle(el).backdropFilter!=='none').length;
-        panel.querySelector('output').textContent=`快照 ${snapshotPolls} | 完整表格 ${fullTables} | DOM变更 ${mutations} | 隐藏概览变更 ${hiddenOverviewMutations} | CSS模糊层 ${filters}`;
+        const animations=document.getAnimations().filter(a=>a.playState==='running'&&a.effect?.getTiming().iterations===Infinity).length;
+        const nativeRegions=document.querySelectorAll('[data-dalamud-material],[data-dalamud-blur]').length;
+        panel.querySelector('output').textContent=`${((performance.now()-resetAt)/1000).toFixed(1)}秒 | 快照 ${snapshotPolls} | 完整表格 ${fullTables} | DOM ${mutations} | 隐藏概览 ${hiddenOverviewMutations} | CSS模糊 ${filters} | 原生模糊 ${nativeRegions} | 循环动画 ${animations}`;
       },500);
     }
   });

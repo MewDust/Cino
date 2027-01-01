@@ -41,6 +41,7 @@ internal sealed class Recorder
     public bool SawReplay => sawReplay;
     public string LastDirectory { get; private set; } = "";
     public long EventCount => sequence;
+    public long SkillRevision { get; private set; }
     public long Dropped => ingress.Dropped - droppedStart + (writer?.Dropped ?? 0);
     public long ProcessingFailures => processingFailures;
     public string? DiskError => writer?.Error?.Message;
@@ -88,7 +89,7 @@ internal sealed class Recorder
         label = sessionLabel; territory = territoryId(); sawReplay = stamp.InReplay;
         draft.Reset(label, territory);
         nextHelperSnapshot=0; helperSnapshot=[];
-        sequence = entityCounter = nextScan = processingFailures = 0;
+        sequence = entityCounter = nextScan = processingFailures = SkillRevision = 0;
         droppedStart = ingress.Dropped; failuresStart = nativeFailures;
         ingress.Activate(++sessionCounter);
         playbackContext = stamp;
@@ -212,6 +213,7 @@ internal sealed class Recorder
             else { stat.EffectPackets++; stat.TargetEntries += r.Targets?.Count ?? 0; }
             stat.LastMs = clock!.Elapsed(r.Stamp); stat.SourceIds.Add(sid);
             stat.ObserveShape(info.Shape);
+            SkillRevision++;
             Emit(r.Stamp, new()
             {
                 Type = r.Type, SourceId = sid, TargetId = tid, Source = source, Target = Resolve(tid),

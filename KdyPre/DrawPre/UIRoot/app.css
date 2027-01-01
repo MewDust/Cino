@@ -23,17 +23,9 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 ::-webkit-scrollbar-thumb{background:var(--moe-primary);border:1px solid var(--moe-outline);border-radius:20px}
 ::-webkit-scrollbar-track{background:transparent}
 .app-shell{height:100%;display:flex;flex-direction:column;overflow:hidden;border:var(--moe-border-w) solid var(--moe-outline);border-radius:24px;background-color:var(--moe-bg);background-image:var(--moe-bg-pattern);background-size:22px 22px}
-/* One native acrylic pass supplies the frost. Nested browser backdrop filters
-   would re-sample the entire scrolling page for every card and frame. */
-.app-shell{background-color:color-mix(in srgb,var(--moe-bg) 65%,transparent);background-image:linear-gradient(135deg,#ffffff38,transparent 45%,#ffffff14),var(--moe-bg-pattern);background-size:100% 100%,22px 22px}
-.app-shell .titlebar,.app-shell .sidebar,.app-shell .moe-card,.detail-drawer{background-color:color-mix(in srgb,var(--moe-surface) 78%,transparent)}
-.app-shell,.app-shell .titlebar,.app-shell .sidebar,.app-shell .moe-card,.app-shell .app-footer,.detail-drawer{-webkit-backdrop-filter:none;backdrop-filter:none}
-.app-shell .titlebar,.app-shell .sidebar,.app-shell .moe-card{background-image:linear-gradient(135deg,#ffffff40,transparent 58%);box-shadow:0 var(--moe-pop-y) 0 var(--moe-outline),inset 0 1px 0 #ffffff80}
-.app-shell .moe-card--dotted{background-image:var(--moe-bg-pattern),linear-gradient(135deg,#ffffff40,transparent 58%);background-size:16px 16px,100% 100%}
-.app-shell .app-footer{background:color-mix(in srgb,var(--moe-surface) 86%,transparent)}
-.moe .app-shell .moe-input,.moe .app-shell .moe-select{background-color:color-mix(in srgb,var(--moe-surface) 86%,transparent)}
-.moe .app-shell .moe-table{background-color:color-mix(in srgb,var(--moe-surface) 78%,transparent)}
-[data-moe-theme=yoru] .app-shell{background-color:color-mix(in srgb,var(--moe-bg) 76%,transparent)}
+/* Opaque uimoe paper and sticker surfaces. Override the vendor navbar's own
+   translucent backdrop as well, so no browser or native blur remains. */
+.titlebar.moe-navbar{background:var(--moe-surface);-webkit-backdrop-filter:none;backdrop-filter:none}
 .titlebar.moe-navbar{flex:none;min-height:56px;margin:12px 16px 4px;padding:6px 12px;flex-wrap:nowrap;user-select:none}
 .brand{display:flex;align-items:center;gap:9px;white-space:nowrap}
 .brand strong{font:400 20px var(--moe-font-display)}
@@ -77,6 +69,9 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .hero{display:flex;align-items:center;flex-direction:column;text-align:center;padding:0 16px 27px;margin:-12px 0 7px}
 .hero-logo{display:block;width:min(100%,490px);padding-top:12px}
 .hero-logo moe-logo{display:block}
+/* Preserve visible uimoe motion. Pause it only while scrolling, hidden, or
+   outside the viewport so invisible illustrations do not keep painting. */
+:is([data-scroll-busy],[data-ui-hidden],[data-motion-paused]) :is(.moe-logo__deco>*,.moe-neko__tail,.moe-neko__deco,.moe-sparkles__s){animation-play-state:paused!important}
 .hero-description{margin:12px 0 3px;font-size:15px;line-height:1.9;color:var(--moe-text-soft)}
 .hero-kaomoji{color:var(--moe-primary-strong);font-size:18px}
 .hero-actions{display:flex;align-items:center;justify-content:center;gap:17px;flex-wrap:wrap;margin-top:20px}

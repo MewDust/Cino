@@ -9,6 +9,8 @@ internal sealed record UiCommand
     public string Source { get; init; }="";
     public string DataRevision { get; init; }="";
     public long Sequence { get; init; }
+    public uint ActionId { get; init; }
+    public byte ActionType { get; init; }
     public DraftOptions? Draft { get; init; }
     public UiSettings? Settings { get; init; }
 }
@@ -29,6 +31,8 @@ internal sealed class WebUiController(Recorder recorder,Func<Dictionary<string,s
             case "snapshot": return Snapshot(request.Page,request.DataRevision);
             case "detail": return recorder.Recent.FirstOrDefault(e=>e.Sequence==request.Sequence)
                 ?? throw new InvalidDataException("此事件已移出界面缓存，完整数据可在 events.jsonl 中查看。");
+            case "skillDetail": return recorder.Skills.FirstOrDefault(s=>s.Action.Id==request.ActionId&&s.Action.ActionType==request.ActionType)
+                ?? throw new InvalidDataException("此技能已不在当前场次中。");
             case "start": start(Text(request.Text,160,"记录标题")); break;
             case "stop": stop(); break;
             case "mark": mark(Text(request.Text,300,"标记")); break;
@@ -66,14 +70,17 @@ internal sealed class WebUiController(Recorder recorder,Func<Dictionary<string,s
     private object Snapshot(string page,string? knownRevision)
     {
         var now=stamp();
-        // EventCount changes whenever recorded evidence changes. LastDirectory
-        // distinguishes new sessions even when their event counts happen to match.
+        // Skills change only on casts/effects, independently from entity motion.
+        // LastDirectory distinguishes sessions when revision counters reset.
         var conditional=page is "skills" or "events" or "mechanics" or "helpers" or "eobjs";
-        var dataRevision=conditional?$"{page}:{recorder.LastDirectory}:{recorder.EventCount}":"";
+        var revision=page=="skills"?recorder.SkillRevision:recorder.EventCount;
+        var dataRevision=conditional?$"{page}:{recorder.LastDirectory}:{revision}":"";
         var dataUnchanged=conditional&&knownRevision==dataRevision;
         object? data=dataUnchanged?null:page switch
         {
-            "skills" => recorder.Skills.OrderBy(s=>s.Action.Id).ToArray(),
+            "skills" => recorder.Skills.OrderBy(s=>s.Action.Id).Select(s=>new {
+                action=new {s.Action.Id,s.Action.ActionType,s.Action.NameZh,s.Action.CastType,s.Action.Shape},
+                s.Casts,s.EffectPackets,s.LengthCandidates,s.WidthCandidates,s.RadiusCandidates}).ToArray(),
             "events" or "mechanics" => recorder.Recent.Where(e=>page=="events" || e.Type=="TargetIcon" || e.Type.StartsWith("Tether",StringComparison.Ordinal) ||
                 e.Type.StartsWith("Status",StringComparison.Ordinal) || e.Entity!=null || e.Type=="EnvControl").Take(600)
                 .Select(e=>new {e.Sequence,e.Segment,e.ReplayMs,e.Type,e.Id,e.SourceId,e.TargetId,

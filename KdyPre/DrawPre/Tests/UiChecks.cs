@@ -9,7 +9,7 @@ internal static class UiChecks
         bool Reject(Action action) {try{action();return false;}catch(InvalidDataException){return true;}}
         var root=Path.Combine(Path.GetTempPath(),"DrawPre-ui-checks",Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(root,"saved"));File.WriteAllText(Path.Combine(root,"saved","session.json"),"{}");
-        var config=new Configuration();var recorder=new Recorder(new EmptyObjects(),()=>1,new TestCatalog(),new CaptureIngress(),config);
+        var config=new Configuration();var ingress=new CaptureIngress();var recorder=new Recorder(new EmptyObjects(),()=>1,new TestCatalog(),ingress,config);
         string? started=null,marked=null;var stops=0;var saves=0;var folders=0;var draftFolders=0;DraftOptions? generated=null;string? input=null;
         var ui=new WebUiController(recorder,()=>new(){["StartCasting"]="已启用"},()=>0,config,()=>"就绪",()=>null,
             label=>started=label,()=>stops++,note=>marked=note,()=>folders++,()=>saves++,
@@ -61,6 +61,25 @@ internal static class UiChecks
         var nextSession=WebUiController.Serialize(ui.Invoke("snapshot",new(){Page="events",DataRevision=firstSessionRevision}));
         Check(!nextSession.GetProperty("dataUnchanged").GetBoolean()&&nextSession.GetProperty("data").GetArrayLength()>0,
             "A session change must invalidate the UI revision even when event counts reset.");
+        ingress.Add(new(){SessionId=ingress.SessionId,Stamp=stamp,Type="StartCasting",Source=0x40000001,ActionType=1,ActionId=900001,CastSeconds=3});
+        recorder.Drain();
+        var skillState=WebUiController.Serialize(ui.Invoke("snapshot",new(){Page="skills"}));
+        var skill=skillState.GetProperty("data")[0];
+        Check(skill.GetProperty("casts").GetInt32()==1&&!skill.TryGetProperty("sourceIds",out _)&&!skill.GetProperty("action").TryGetProperty("omenPath",out _),
+            "Periodic skill rows must omit growing source ID sets and raw-only metadata.");
+        var skillRevision=skillState.GetProperty("dataRevision").GetString()!;
+        recorder.Mark(stamp,"无关事件");
+        var unchangedSkills=WebUiController.Serialize(ui.Invoke("snapshot",new(){Page="skills",DataRevision=skillRevision}));
+        Check(unchangedSkills.GetProperty("dataUnchanged").GetBoolean(),"Entity/marker updates must not invalidate unchanged skill rows.");
+        var skillDetail=WebUiController.Serialize(ui.Invoke("skillDetail",new(){ActionType=1,ActionId=900001}));
+        Check(skillDetail.GetProperty("sourceIds").GetArrayLength()==1&&skillDetail.GetProperty("action").TryGetProperty("omenPath",out _),
+            "Opening a skill detail must retain all original metadata and source references.");
+        ingress.Add(new(){SessionId=ingress.SessionId,Stamp=stamp,Type="ActionEffect",Source=0x40000001,ActionType=1,ActionId=900001,Targets=[]});
+        recorder.Drain();
+        var changedSkills=WebUiController.Serialize(ui.Invoke("snapshot",new(){Page="skills",DataRevision=skillRevision}));
+        Check(!changedSkills.GetProperty("dataUnchanged").GetBoolean()&&changedSkills.GetProperty("data")[0].GetProperty("effectPackets").GetInt32()==1,
+            "Skill effects must invalidate the skill revision and update table counts.");
+        Check(Reject(()=>ui.Invoke("skillDetail",new(){ActionType=1,ActionId=999999})),"Stale skill detail requests must fail clearly.");
         recorder.Stop("检查完成",stamp,0,[]);
         foreach(var save in recorder.Saves)save.Task.GetAwaiter().GetResult();
         Console.WriteLine($"{checks} WebUI controller checks passed with synthetic data; no game or recording loaded.");
