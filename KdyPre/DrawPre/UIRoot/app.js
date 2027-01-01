@@ -32,6 +32,15 @@ const pages = {
 const typeNames = {StartCasting:'技能读条',ActionEffect:'技能结算',TargetIcon:'头标点名',Tether:'建立连线',TetherRemove:'撤销连线',EnvControl:'环境信号',SessionStart:'开始记录',SessionStop:'停止记录',ReplayContext:'回放上下文',CastCancel:'取消读条',EntityUpdate:'实体变化',EntitySpawnObserved:'实体出现',EntityDespawnObserved:'实体消失',NpcSpawnPacket:'NPC 生成',EObjSpawnPacket:'EObj 生成',EObjSpawnObserved:'EObj 出现',EObjStateChanged:'EObj 状态变化',StatusAddObserved:'状态增加',StatusRemoveObserved:'状态移除',StatusRefreshObserved:'状态刷新'};
 let page='overview', snapshot=null, rows=[], filtered=[], tablePage=0, detail=null, returnFocus=null, busy=false, initializedSettings=false, connected=false, stopped=false, toastTimer;
 const pageSize=35;
+// The acrylic region is the fixed rounded shell, never a moving table/card.
+let regionRefreshPending=false;
+function refreshGlassRegion(){
+  if(regionRefreshPending)return;
+  regionRefreshPending=true;
+  requestAnimationFrame(()=>{regionRefreshPending=false;window.dalamud?.refreshRegions?.();});
+}
+window.addEventListener('resize',refreshGlassRegion);
+document.fonts?.ready.then(refreshGlassRegion);
 
 function navHtml() {
   return Object.entries(pages).map(([key, value]) => `${key==='draft'?'<div class="nav-group">创作空间</div>':key==='settings'?'<div class="nav-group">工作偏好</div>':''}<button type="button" class="nav-item${key===page?' active':''}" data-nav="${key}" aria-current="${key===page?'page':'false'}">${icons[key]}<span>${value[0]}</span></button>`).join('');
@@ -51,6 +60,7 @@ function navigate(next) {
   $('event-filter').hidden=!['events','mechanics'].includes(page);
   $('event-filter').value='all';
   $('main').scrollTop=0;
+  refreshGlassRegion();
   if(!special){rows=[];renderTable();}
   poll(true);
 }
@@ -227,6 +237,7 @@ const themes=new Set(['sakura','mint','sora','lemon','lavender','peach','yoru'])
 function applyTheme(theme,save=false){
   if(!themes.has(theme))return;
   $('theme').value=theme;document.documentElement.dataset.moeTheme=theme;
+  refreshGlassRegion();
   document.querySelectorAll('[data-theme]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.theme===theme)));
   if(save)try{localStorage.setItem('drawpre.stickerTheme',theme);}catch{/* Current theme remains active without storage. */}
 }

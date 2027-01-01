@@ -24,7 +24,7 @@ internal sealed class WebWindowHost : IPluginUi
         window=provider.CreateWindow(new WebWindowOptions("DrawPre###DrawPreWebUI",new Vector2(1180,790),
             new WindowSizeConstraints {MinimumSize=new(760,560),MaximumSize=new(2400,1800)},"drawpre.dalamud",root)
         {
-            ShowTitleBar=false,ShowBorder=false,TransparentBackground=true,AllowBackgroundBlur=false,
+            ShowTitleBar=false,ShowBorder=false,TransparentBackground=true,AllowBackgroundBlur=true,
             FollowGlobalTheme=false,RememberLayout=true,AllowResize=true,
         });
         try
