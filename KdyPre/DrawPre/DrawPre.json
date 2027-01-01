@@ -2,7 +2,7 @@
   "Author": "MewDust",
   "Name": "DrawPre",
   "InternalName": "DrawPre",
-  "AssemblyVersion": "0.1.0.22",
+  "AssemblyVersion": "0.1.2.2",
   "Description": "记录ARR技能、Helper、地图及天气；确认步进地火后提前绘制完整已观测路径，实际判定逐格清理。同地图天气变化生成分P脚本，无天气变化时不分P。",
   "Punchline": "ARR 绘制开发数据记录器",
   "ApplicableVersion": "any",

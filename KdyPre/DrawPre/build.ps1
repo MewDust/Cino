@@ -1,6 +1,11 @@
 param([switch]$SkipBuild)
 $ErrorActionPreference = 'Stop'
 $drawPreProject = $PSScriptRoot
+$drawPreProjectVersion = ([xml](Get-Content -LiteralPath (Join-Path $drawPreProject 'DrawPre.csproj') -Raw)).Project.PropertyGroup.Version
+$drawPreManifestVersion = (Get-Content -LiteralPath (Join-Path $drawPreProject 'DrawPre.json') -Raw | ConvertFrom-Json).AssemblyVersion
+if ($drawPreProjectVersion -notmatch '^\d+\.[0-9]\.[0-9]\.[0-9]$' -or $drawPreProjectVersion -ne $drawPreManifestVersion) {
+    throw '版本号须四段一致，后三段每段满10向左进1，例如 0.1.2.9 -> 0.1.3.0。'
+}
 if (-not $SkipBuild) {
     dotnet build (Join-Path $drawPreProject 'DrawPre.csproj') -c Release --nologo
     if ($LASTEXITCODE -ne 0) { throw 'DrawPre build failed' }

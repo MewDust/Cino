@@ -1,6 +1,6 @@
 <Project Sdk="Dalamud.CN.NET.Sdk/15.0.0">
   <PropertyGroup>
-    <Version>0.1.0.22</Version>
+    <Version>0.1.2.2</Version>
     <AssemblyName>DrawPre</AssemblyName>
     <RootNamespace>DrawPre</RootNamespace>
     <Author>MewDust</Author>
