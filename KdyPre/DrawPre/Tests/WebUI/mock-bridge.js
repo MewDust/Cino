@@ -2,17 +2,17 @@
 (() => {
   const calls=[];
   const query=new URLSearchParams(location.search),rowCount=query.has('perf')?600:80;
-  let snapshotPolls=0,fullTables=0,mutations=0,hiddenOverviewMutations=0,resetAt=performance.now(),removedRows=0,wireBytes=0,deltaTables=0;
+  let snapshotPolls=0,fullTables=0,mutations=0,hiddenOverviewMutations=0,resetAt=performance.now(),removedRows=0,wireBytes=0,deltaTables=0,uiReadyCount=0;
   let skillRevision=0,lastSkillRevision='';
   const skillVersions=new Map();
-  const hostState={isOpen:true,isHidden:false,isVisible:true},hostListeners=new Set();
+  const hostState={isOpen:true,isHidden:query.has('warm'),isVisible:!query.has('warm')},hostListeners=new Set();
   const skills=Array.from({length:rowCount},(_,i)=>({action:{id:900001+i,actionType:1,nameZh:['流光回旋','花雨散落','星屑涟漪','薄暮之环','月色回响','以太波动'][i%6]+(i>5?` · ${i+1}`:''),
     castType:[13,2,12,10][i%4],effectRangeRaw:35,xAxisModifierRaw:10,shape:{shape:['扇形','圆形','矩形','月环'][i%4],length:i%4===2?40:null,width:i%4===2?10:null,radius:i%4===2?null:20,innerRadius:i%4===3?5:null,angleDegrees:i%4===0?90:null,basis:'合成界面测试数据'}},casts:3+i%4,effectPackets:3+i%4,lengthCandidates:i%4===2?[40]:[],widthCandidates:i%4===2?[10]:[],radiusCandidates:i%4===2?[]:[20]}));
   const events=Array.from({length:rowCount},(_,i)=>({sequence:2468-i,segment:1,replayMs:163500-i*700,
     type:['ActionEffect','StartCasting','Tether','TargetIcon','EnvControl','StatusAddObserved'][i%6],
     action:i%6<2?skills[i%skills.length].action:null,id:i%6===2?207:i%6===3?101:null,sourceId:'NPC_TEST',targetId:i%6===2?'NPC_TEST_2':'Player_01',
     note:i%6===4?'合成盘面激活信号':'合成机制线索',environment:i%6===4?{index:2,eventId:900301,state:1,timelineIndex:2}:null}));
-  const data={version:'0.1.0.17',status:'就绪 · 界面预览使用合成数据',draftStatus:'可使用当前记录或选择保存的记录生成草稿。',isRecording:false,lastDirectory:'C:/DrawPre/SyntheticRecording',
+  const data={version:'0.1.0.18',status:'就绪 · 界面预览使用合成数据',draftStatus:'可使用当前记录或选择保存的记录生成草稿。',isRecording:false,lastDirectory:'C:/DrawPre/SyntheticRecording',
     playback:{inReplay:true,replayMs:163500,paused:false,speed:1,title:'合成回放 · 界面预览'},
     counts:{events:2468,skills:rowCount,entities:46,live:12,dropped:0,failures:0,nativeFailures:0,draftSkills:rowCount,eobjs:3,mechanics:18},
     settings:{autoStartReplay:false,recordPositions:true,recordStatuses:true,positionIntervalMs:200,exportDirectory:''}};
@@ -24,6 +24,12 @@
   window.dalamud={window:{getSnapshot:()=>({...hostState}),subscribe:fn=>{hostListeners.add(fn);return()=>hostListeners.delete(fn);}},invoke:async(command,payload={})=>{
     calls.push({command,payload});
     const name=command.replace('drawpre.','');
+    if(name==='uiReady'){uiReadyCount++;return {ok:true,data:{ready:true}};}
+    if(name==='close'){
+      hostState.isHidden=true;hostState.isVisible=false;
+      for(const fn of hostListeners)fn({...hostState});
+      return {ok:true,data:null};
+    }
     if(name==='snapshot'){
       snapshotPolls++;
       if(query.has('active')&&data.isRecording){
@@ -80,11 +86,13 @@
       panel.querySelector('#perf-move').addEventListener('click',()=>{
         for(let i=0;i<100;i++)for(const fn of hostListeners)fn({...hostState,position:{x:i,y:i}});
       });
+      const syncHiddenButton=()=>{panel.querySelector('#perf-hide').textContent=hostState.isHidden?'显示窗口（合成）':'隐藏窗口（合成）';};
+      hostListeners.add(syncHiddenButton);syncHiddenButton();
       setInterval(()=>{
         const filters=[...document.querySelectorAll('.app-shell,.titlebar,.sidebar,.moe-card,.app-footer,.detail-backdrop,.detail-drawer')].filter(el=>getComputedStyle(el).backdropFilter!=='none').length;
         const animations=document.getAnimations().filter(a=>a.playState==='running'&&a.effect?.getTiming().iterations===Infinity).length;
         const nativeRegions=document.querySelectorAll('[data-dalamud-material],[data-dalamud-blur]').length;
-        panel.querySelector('output').textContent=`${((performance.now()-resetAt)/1000).toFixed(1)}秒 | 快照 ${snapshotPolls} | 全表 ${fullTables}/增量 ${deltaTables} | 传输 ${(wireBytes/1024).toFixed(1)}KB | 移除行 ${removedRows} | DOM ${mutations} | CSS模糊 ${filters} | 原生模糊 ${nativeRegions} | 动画 ${animations}`;
+        panel.querySelector('output').textContent=`${((performance.now()-resetAt)/1000).toFixed(1)}秒 | 预热完成 ${uiReadyCount} | 快照 ${snapshotPolls} | 全表 ${fullTables}/增量 ${deltaTables} | 传输 ${(wireBytes/1024).toFixed(1)}KB | 移除行 ${removedRows} | DOM ${mutations} | CSS模糊 ${filters} | 原生模糊 ${nativeRegions} | 动画 ${animations}`;
       },500);
     }
   });

@@ -40,10 +40,10 @@ const setDisabled=(id,on)=>{const el=$(id);if(el.disabled!==!!on)el.disabled=!!o
 const setHidden=(id,on)=>{const el=$(id);if(el.hidden!==!!on)el.hidden=!!on;};
 function setMarkup(id,markup){if(markupCache.get(id)!==markup){markupCache.set(id,markup);$(id).innerHTML=markup;}}
 let scrollingUntil=0,scrollIdleTimer,pendingSnapshot=null,pollQueued=false,pollTimer=0,hostUnsubscribe,lastUiVisible=null;
-let heroVisible=true;
+let heroVisible=true,preparingUi=true;
 const setFlag=(el,name,on)=>{if(el.hasAttribute(name)!==!!on)el.toggleAttribute(name,!!on);};
-function updateHeroCounter(){
-  if(page!=='overview'||!heroVisible||!snapshot)return;
+function updateHeroCounter(force=false){
+  if(page!=='overview'||(!force&&!heroVisible)||!snapshot)return;
   const counter=$('hero-event-counter'),value=String(snapshot.counts?.events??0);
   if(counter.getAttribute('value')!==value)counter.setAttribute('value',value);
 }
@@ -84,7 +84,7 @@ function wakeUi(){
   // must not turn native window dragging into a stream of forced snapshots.
   if(visible===lastUiVisible)return;
   lastUiVisible=visible;
-  if(visible)poll(true);else{clearTimeout(pollTimer);pollTimer=0;pendingSnapshot=null;}
+  if(visible&&!preparingUi)poll(true);else{clearTimeout(pollTimer);pollTimer=0;pendingSnapshot=null;}
 }
 function attachHostVisibility(){
   if(!hostUnsubscribe&&window.dalamud?.window?.subscribe)hostUnsubscribe=window.dalamud.window.subscribe(wakeUi);
@@ -188,6 +188,7 @@ function applySnapshot(data,force=false){
   }
 }
 async function poll(force=false) {
+  if(preparingUi){if(force)pollQueued=true;return;}
   if(polling){if(force)pollQueued=true;return;}
   if(stopped||!uiVisible()||(!force&&isScrolling()))return;
   clearTimeout(pollTimer);pollTimer=0;
@@ -369,7 +370,32 @@ try{const saved=localStorage.getItem('drawpre.stickerTheme');if(themes.has(saved
 applyTheme(initialTheme);
 $('theme').addEventListener('change',()=>applyTheme($('theme').value,true));
 document.querySelector('.theme-swatches').addEventListener('click',event=>{const b=event.target.closest('[data-theme]');if(b)applyTheme(b.dataset.theme,true);});
-poll(true);
+async function prepareUi(){
+  setFlag(document.body,'data-ui-hidden',!uiVisible());
+  try{
+    const fonts=document.fonts?Promise.all([
+      document.fonts.load('400 24px "Mochiy Pop One"','DrawPre0123456789'),
+      document.fonts.load('400 14px "M PLUS Rounded 1c"','KDYHelperEObj0123456789'),
+      document.fonts.load('700 14px "M PLUS Rounded 1c"','KDYHelperEObj0123456789')
+    ]):Promise.resolve();
+    // Exactly one hidden startup snapshot primes the overview before first open.
+    // It is independent of the visible polling loop and never starts recording.
+    const initial=window.dalamud?.invoke?invoke('snapshot',{page:'overview'}):Promise.resolve(null);
+    const [,data]=await Promise.all([fonts,initial]);
+    if(stopped)return;
+    if(data&&page==='overview'){applySnapshot(data,true);updateHeroCounter(true);}
+    await invoke('uiReady');
+  }catch(error){
+    if(uiVisible()){setText('error-banner',error.message);setHidden('error-banner',false);}
+  }finally{
+    preparingUi=false;
+    if(!stopped){
+      lastUiVisible=uiVisible();setFlag(document.body,'data-ui-hidden',!lastUiVisible);
+      if(pollQueued||page!=='overview'){pollQueued=false;poll(true);}else schedulePoll();
+    }
+  }
+}
+prepareUi();
 
 // Kept dependency-free and exported for deterministic formatting checks.
 export { escape,number,time,hex,distinct };

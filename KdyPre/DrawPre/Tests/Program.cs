@@ -8,7 +8,7 @@ using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using FFXIVClientStructs.FFXIV.Client.Game.Network;
 
 if (args.Contains("--timing-only")) { TimingChecks.Run(); RangeChecks.Run(); return; }
-if (args.Contains("--ui-only")) { UiChecks.Run(); return; }
+if (args.Contains("--ui-only")) { UiChecks.Run(); WarmUiChecks.Run(); return; }
 
 Console.OutputEncoding = Encoding.UTF8;
 var checks = 0;
