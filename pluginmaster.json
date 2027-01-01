@@ -26,8 +26,8 @@
     "Author": "MewDust",
     "Name": "DrawPre",
     "InternalName": "DrawPre",
-    "AssemblyVersion": "0.1.0.12",
-    "Description": "游戏内uimoe贴纸风WebUI，恢复粗描边、硬阴影、波点和胶带卡片，默认樱花粉及七色主题；记录ARR机制并生成KDY草稿。",
+    "AssemblyVersion": "0.1.0.13",
+    "Description": "uimoe贴纸风游戏内WebUI，修复圆角外背景残留并增加半透明毛玻璃及原生背景模糊；记录ARR机制并生成KDY草稿。",
     "Punchline": "ARR 绘制开发数据记录器",
     "ApplicableVersion": "any",
     "DalamudApiLevel": 15,
@@ -43,9 +43,9 @@
     "IsHide": false,
     "IsTestingExclusive": false,
     "RepoUrl": "https://github.com/MewDust/Cino/tree/main/KdyPre",
-    "DownloadLinkInstall": "https://raw.githubusercontent.com/MewDust/Cino/16b878a1e146ada98a2c8cfe2e36305ac3719e39/KdyPre/DrawPre-0.1.0.12.zip",
-    "DownloadLinkTesting": "https://raw.githubusercontent.com/MewDust/Cino/16b878a1e146ada98a2c8cfe2e36305ac3719e39/KdyPre/DrawPre-0.1.0.12.zip",
-    "DownloadLinkUpdate": "https://raw.githubusercontent.com/MewDust/Cino/16b878a1e146ada98a2c8cfe2e36305ac3719e39/KdyPre/DrawPre-0.1.0.12.zip",
-    "LastUpdate": "1798792767"
+    "DownloadLinkInstall": "https://raw.githubusercontent.com/MewDust/Cino/2f2d54d4e6d8053b463108a338f1e4d6c6affcc1/KdyPre/DrawPre-0.1.0.13.zip",
+    "DownloadLinkTesting": "https://raw.githubusercontent.com/MewDust/Cino/2f2d54d4e6d8053b463108a338f1e4d6c6affcc1/KdyPre/DrawPre-0.1.0.13.zip",
+    "DownloadLinkUpdate": "https://raw.githubusercontent.com/MewDust/Cino/2f2d54d4e6d8053b463108a338f1e4d6c6affcc1/KdyPre/DrawPre-0.1.0.13.zip",
+    "LastUpdate": "1798793323"
   }
 ]
