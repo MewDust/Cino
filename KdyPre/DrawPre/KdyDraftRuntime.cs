@@ -72,14 +72,14 @@ public static partial class KdyDraftGenerator
         b.AppendLine("    private readonly Dictionary<(ulong Source, uint Action), PendingAoe> _pending = new();");
         b.AppendLine("    private readonly Dictionary<ulong, string> _eobjDraws = new();");
         b.AppendLine("    private readonly HashSet<ulong> _endedEobjs = new();");
-        b.AppendLine("    private sealed class EObjSpec { public DrawTypeEnum Type { get; set; } public Vector2 Scale { get; set; } public float Inner { get; set; } public float Radian { get; set; } public byte[] States { get; set; } = Array.Empty<byte>(); public bool Spatial { get; set; } }");
+        b.AppendLine("    private sealed class EObjSpec { public uint Action { get; set; } public DrawTypeEnum Type { get; set; } public Vector2 Scale { get; set; } public float Inner { get; set; } public float Radian { get; set; } public byte[] States { get; set; } = Array.Empty<byte>(); public bool Spatial { get; set; } }");
         b.AppendLine("    private readonly Dictionary<uint, EObjSpec> _eobjSpecs = new()");
         b.AppendLine("    {");
         foreach(var ep in EObjPlans(session,options))
         {
             if(ep.Range is not {HasDrawing:true} p) continue;
             var scale=p.DrawType=="Rect" ? $"new Vector2({Float(p.Width!.Value)}, {Float(p.Length!.Value)})" : $"new Vector2({Float(p.Radius!.Value)})";
-            b.AppendLine($"        [{ep.Evidence.Object.DataId}u] = new EObjSpec {{ Type = DrawTypeEnum.{p.DrawType}, Scale = {scale}, Inner = {Float(p.InnerRadius??0)}, Radian = {Float(p.AngleDegrees.HasValue?p.AngleDegrees.Value*MathF.PI/180:MathF.PI*2)}, States = new byte[] {{ {string.Join(", ",ep.States)} }}, Spatial = {(ep.SpatialCandidate?"true":"false")} }},");
+            b.AppendLine($"        [{ep.Evidence.Object.DataId}u] = new EObjSpec {{ Action = {p.Evidence.Action.Id}u, Type = DrawTypeEnum.{p.DrawType}, Scale = {scale}, Inner = {Float(p.InnerRadius??0)}, Radian = {Float(p.AngleDegrees.HasValue?p.AngleDegrees.Value*MathF.PI/180:MathF.PI*2)}, States = new byte[] {{ {string.Join(", ",ep.States)} }}, Spatial = {(ep.SpatialCandidate?"true":"false")} }},");
         }
         b.AppendLine("    };");
     }
@@ -159,8 +159,10 @@ public static partial class KdyDraftGenerator
             _clockEpoch = reading.Epoch;
             _pending.Clear(); _active.Clear(); _finished.Clear(); _eobjDraws.Clear(); _endedEobjs.Clear();
             ResetPreviewStateLocked();
+            ResetDraftPhaseLocked();
             _accessory?.Method.RemoveDraw("^" + Prefix + ".*");
         }
+        UpdateDraftPhaseLocked();
         return reading.TimeMs;
     }
 
@@ -187,6 +189,8 @@ public static partial class KdyDraftGenerator
             {
                 _pending.Clear(); _active.Clear(); _finished.Clear(); _eobjDraws.Clear(); _endedEobjs.Clear();
                 _accessory.Method.RemoveDraw("^" + Prefix + ".*");
+                ResetPreviewStateLocked();
+                ResetDraftPhaseLocked(); UpdateDraftPhaseLocked();
             }
             _lastNow = now;
             foreach (var key in new List<(ulong Source, uint Action)>(_pending.Keys))
@@ -206,6 +210,7 @@ public static partial class KdyDraftGenerator
             UpdateAppearanceRangesLocked(_accessory);
             UpdateRotationRangesLocked(now,_accessory);
             UpdateCastFacings(now);
+            UpdateGroundFireRangesLocked(now,_accessory);
         }
     }
 
@@ -217,7 +222,7 @@ public static partial class KdyDraftGenerator
             if ((byte)obj.ObjectKind != 7 || obj.Address == 0) continue;
             var id = obj.GameObjectId;
             seen.Add(id);
-            if (_endedEobjs.Contains(id) || !EnableRanges || !EnableEObjRanges || !_eobjSpecs.TryGetValue(obj.DataId, out var spec) || (spec.Spatial && !EnableSpatialEObjRanges))
+            if (_endedEobjs.Contains(id) || !EnableRanges || !EnableEObjRanges || !_eobjSpecs.TryGetValue(obj.DataId, out var spec) || !DraftSkillAllowed(spec.Action) || (spec.Spatial && !EnableSpatialEObjRanges))
             { RemoveEObjLocked(id, accessory); continue; }
             var state = ((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)obj.Address)->EventState;
             var active = spec.States.Length == 0;
@@ -259,6 +264,7 @@ public static partial class KdyDraftGenerator
             if (_disposed) return;
             DraftNowMs();
             HandoffPreviewLocked(ev.ActionId, ev.SourceId, accessory);
+            if (_groundFireRuns.TryGetValue(ev.SourceId, out var fire) && fire.Spec.Seed != ev.ActionId) ClearGroundFireLocked(ev.SourceId, accessory);
             foreach (var key in new List<(ulong Source, uint Action)>(_active.Keys))
                 if (key.Source == ev.SourceId && key.Action != ev.ActionId) ClearSkillLocked(key.Source, key.Action, accessory);
         }
@@ -270,6 +276,7 @@ public static partial class KdyDraftGenerator
         lock (_gate)
         {
             ClearRotationLocked(ev.SourceId,accessory);
+            ClearGroundFireLocked(ev.SourceId,accessory);
             HandoffPreviewLocked(ev.ActionId,ev.SourceId,accessory);
             if (ev.ActionId > 0) ClearSkillLocked(ev.SourceId, ev.ActionId, accessory);
             else foreach (var key in new List<(ulong Source, uint Action)>(_active.Keys)) if (key.Source == ev.SourceId) ClearSkillLocked(key.Source, key.Action, accessory);
@@ -282,6 +289,7 @@ public static partial class KdyDraftGenerator
         lock (_gate)
         {
             ClearRotationLocked(ev.SourceId,accessory); _rotationMarkers.Remove(ev.SourceId);
+            ClearGroundFireLocked(ev.SourceId,accessory);
             ClearPreviewLinksLocked(ev.SourceId,0,true);
             HandoffPreviewLocked(0,ev.SourceId,accessory);
             if (_appearanceDrawn.Remove(ev.SourceId,out var appearance)) accessory.Method.RemoveDraw("^" + appearance + "$" );

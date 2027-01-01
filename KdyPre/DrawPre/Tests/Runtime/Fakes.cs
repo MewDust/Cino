@@ -50,6 +50,7 @@ namespace KodakkuAssist.Module.GameEvent
         public ulong SourceId { get; set; }
         public ulong TargetId { get; set; }
         public Vector3 EffectPosition { get; set; }
+        public Vector3 SourcePosition { get; set; }
         public float SourceRotation { get; set; }
     }
 }
@@ -77,6 +78,18 @@ namespace KodakkuAssist.Module.Draw
 }
 namespace FFXIVClientStructs.FFXIV.Client.Game
 {
+    public unsafe struct GameMain
+    {
+        public uint CurrentTerritoryTypeId, CurrentMapId;
+        public static class StaticAddressPointers { public static GameMain* pInstance { get; set; } }
+    }
+    public unsafe struct WeatherManager
+    {
+        public byte WeatherId;
+        public byte GetCurrentWeather()=>WeatherId;
+        public static class StaticAddressPointers { public static WeatherManager* pInstance { get; set; } }
+        public static class MemberFunctionPointers { public static void* GetCurrentWeather=>null; }
+    }
     [Flags] public enum ContentsReplayPlaybackControl { InPlayback=1,Paused=2 }
     public unsafe struct ContentsReplayManager
     {

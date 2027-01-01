@@ -7,14 +7,22 @@ using DrawPre;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using FFXIVClientStructs.FFXIV.Client.Game.Network;
 
-if (args.Contains("--timing-only")) { TimingChecks.Run(); RangeChecks.Run(); RotationChecks.Run(); FacingChecks.Run(); return; }
+if (args.Contains("--timing-only")) { TimingChecks.Run(); RangeChecks.Run(); RotationChecks.Run(); FacingChecks.Run(); GroundFireChecks.Run(); PhaseChecks.Run(); return; }
 if (args.Contains("--ui-only")) { UiChecks.Run(); WarmUiChecks.Run(); StorageChecks.Run(); return; }
+if (args.Length == 2 && args[0] == "--ground-fire-fixture")
+{
+    Console.WriteLine(KdyDraftGenerator.Export(GroundFireChecks.Fixture(), new(), args[1]).ScriptPath); return;
+}
+if (args.Length == 2 && args[0] == "--phase-fixture")
+{
+    Console.WriteLine(KdyDraftGenerator.Export(PhaseChecks.Fixture(), new(), args[1]).ScriptPath); return;
+}
 if (args.Length is 3 or 4 && args[0]=="--inspect-recording")
 {
     var session=KdyDraftImport.Load(args[1]);
     if(args.Length==4)session=session with {Label=args[3]};
     var result=KdyDraftGenerator.Export(session,new(),args[2]);
-    Console.WriteLine($"Environment layouts: {session.EnvironmentRanges.Length}; rotation chains: {session.RotationSequences.Length}; output: {result.ScriptPath}");
+    Console.WriteLine($"Environment layouts: {session.EnvironmentRanges.Length}; rotation chains: {session.RotationSequences.Length}; ground-fire chains: {session.GroundFireSequences.Length}; output: {result.ScriptPath}");
     return;
 }
 

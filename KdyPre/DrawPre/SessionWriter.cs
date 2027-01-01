@@ -7,8 +7,8 @@ namespace DrawPre;
 
 public sealed record SessionReport
 {
-    public int SchemaVersion { get; init; } = 5;
-    public string PluginVersion { get; init; } = "0.1.0.21";
+    public int SchemaVersion { get; init; } = 6;
+    public string PluginVersion { get; init; } = "0.1.0.22";
     public string PlayerDataPolicy { get; init; } = "玩家侧不记录技能及独立实体/位置事件，只保留匿名点名、连线、状态/Buff；怪物技能目标列表、附带实体快照和原始参数中的玩家引用原样保留。";
     public string Label { get; init; } = "";
     public required ClockStamp Start { get; init; }
@@ -31,6 +31,9 @@ public sealed record SessionReport
     public AppearanceRange[] AppearanceRanges { get; init; } = [];
     public RotationSequence[] RotationSequences { get; init; } = [];
     public CastFacingRelation[] CastFacingRelations { get; init; } = [];
+    public GroundFireSequence[] GroundFireSequences { get; init; } = [];
+    public DraftPhase[] Phases { get; init; } = [];
+    public bool HasWeatherContext { get; init; }
     public string[] Notes { get; init; } =
     [
         "技能记录已排除玩家及其所有物释放的技能、Action表标记的玩家技能和普通攻击；过滤同时作用于时间线及技能汇总。",
@@ -42,6 +45,7 @@ public sealed record SessionReport
         "OmenDelayRaw是读条包原始字节，不把未经确认的单位或参考脚本固定时间写成实际预兆延迟。",
         "实体移动/状态/已有连线按框架采样；短于采样间隔的变化可能漏过。生成包独立记录。",
         "头标 Id 保留原始值，不按首个头标自动归一化。ActorControl 原始参数也保留。",
+        "MapId/WeatherId记录当前地图和有效天气；仅同地图天气实际变化才分P，无变化不分P，回放跳转不算切P。旧记录缺少天气时不猜阶段。",
         "Source/Target优先使用原生读条/效果/ActorControl即时对象快照；对象未找到时回退采样。效果朝向优先保留包内RotationInt，避免回调对象朝向滞后。",
         "Helpers汇总按DataId列出直接技能来源、出现范围及环境交换连线候选和证据；helpers.csv不按名称猜作用，预加载实体不等于已激活。",
         "EffectPosition 可能为占位坐标，不能无条件当成 AOE 中心。",
@@ -150,7 +154,7 @@ public sealed class SessionWriter
             using var eobjRanges = Csv("eobj_ranges.csv");
             CsvLine(eobjs,"Sequence","Segment","ReplayMs","Type","EntityKey","EntityId","GameObjectId","DataId","名称","LayoutId","GimmickId","EventState","X","Y","Z","Rotation","物件判定圈非AOE半径","模型缩放非AOE半径","原始参数");
             CsvLine(eobjRanges,"Sequence","Segment","ReplayMs","EObjDataId","EObj名称","技能ID","技能中文名","关联依据","直接关联","距离","物件状态","形状","长度","全宽","半径","内半径","角度","备注");
-            CsvLine(timeline, "Sequence", "Segment", "ElapsedMs", "ReplayMs", "Type", "来源实体/匿名引用", "目标实体/匿名引用", "ActionId", "中文名", "Id", "Slot", "详情JSON");
+            CsvLine(timeline, "Sequence", "Segment", "ElapsedMs", "ReplayMs", "Type", "来源实体/匿名引用", "目标实体/匿名引用", "ActionId", "中文名", "Id", "Slot", "地图ID", "天气ID", "详情JSON");
             CsvLine(entities, "Sequence", "Segment", "ReplayMs", "Type", "EntityKey", "EntityIdHex", "GameObjectIdHex", "DataId", "DataIdHex", "NameId", "中文名", "Kind", "X", "Y", "Z", "Rotation", "HitboxRadius", "来源");
             CsvLine(markers, "Sequence", "Segment", "ReplayMs", "Id十进制", "Id十六进制", "目标匿名编号/非玩家实体", "非玩家目标名", "原始参数（保留玩家引用）");
             CsvLine(tethers, "Sequence", "Segment", "ReplayMs", "Type", "Id十进制", "Id十六进制", "Slot", "来源实体/匿名编号", "目标实体/匿名编号", "原始参数（保留玩家引用）", "备注");
@@ -173,7 +177,7 @@ public sealed class SessionWriter
                     var serialized = JsonSerializer.Serialize(e, JsonFormat.Compact);
                     json.WriteLine(serialized);
                     CsvLine(timeline, e.Sequence, e.Segment, e.ElapsedMs, e.ReplayMs, e.Type, e.SourceId, e.TargetId,
-                        e.Action?.Id, e.Action?.NameZh, e.Id, e.Slot, serialized);
+                        e.Action?.Id, e.Action?.NameZh, e.Id, e.Slot, e.MapId, e.WeatherId, serialized);
                     if (e.Entity is { } entity)
                         CsvLine(entities, e.Sequence, e.Segment, e.ReplayMs, e.Type, entity.Key, entity.EntityId,
                             entity.GameObjectId, entity.DataId, Ids.Hex(entity.DataId), entity.NameId, entity.Name, entity.Kind,

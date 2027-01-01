@@ -37,6 +37,7 @@ internal sealed class Recorder
     private uint territory;
     private bool sawReplay;
     private string label = "";
+    private (uint Territory, uint Map, byte Weather)? lastMapWeather;
     public bool IsRecording => writer != null;
     public bool SawReplay => sawReplay;
     public string LastDirectory { get; private set; } = "";
@@ -80,6 +81,7 @@ internal sealed class Recorder
         draft.Reset("",0);helperSnapshot=[];nextHelperSnapshot=0;
         LastDirectory="";start=playbackContext=null;clock=null;label="";territory=0;sawReplay=false;
         sequence=entityCounter=nextScan=processingFailures=SkillRevision=0;
+        lastMapWeather=null;
         droppedStart=ingress.Dropped;failuresStart=0;
         // Retain save tasks and the monotonically increasing ingress generation.
         // Old writers finish independently; old native callbacks cannot enter a new session.
@@ -110,7 +112,9 @@ internal sealed class Recorder
         droppedStart = ingress.Dropped; failuresStart = nativeFailures;
         ingress.Activate(++sessionCounter);
         playbackContext = stamp;
+        lastMapWeather=null;
         Emit(stamp, new() { Type = "SessionStart", Note = sessionLabel, Playback = stamp });
+        ObserveMapWeather(stamp);
         Poll(stamp, true);
     }
 
@@ -120,6 +124,7 @@ internal sealed class Recorder
         if (!IsRecording) return;
         CheckClock(stamp);
         sawReplay |= stamp.InReplay;
+        ObserveMapWeather(stamp);
         if (playbackContext is not { } previous || previous.InReplay != stamp.InReplay ||
             previous.RecordingTimestamp != stamp.RecordingTimestamp || previous.Speed != stamp.Speed || previous.Paused != stamp.Paused ||
             previous.ReplayUnitScale != stamp.ReplayUnitScale || previous.TimebaseEpoch != stamp.TimebaseEpoch)
@@ -176,6 +181,8 @@ internal sealed class Recorder
             EObjs = draftReport.EObjs, Statuses = draftReport.Statuses, Environments = draftReport.Environments,
             Helpers = draftReport.Helpers, EnvironmentRanges=draftReport.EnvironmentRanges, AppearanceRanges=draftReport.AppearanceRanges,
             RotationSequences=draftReport.RotationSequences,
+            GroundFireSequences=draftReport.GroundFireSequences, Phases=draftReport.Phases,
+            HasWeatherContext=draftReport.HasWeatherContext,
             CastFacingRelations=draftReport.CastFacingRelations,
         };
         Saves.Add((writer.DirectoryPath, writer.Complete(report)));
@@ -186,8 +193,18 @@ internal sealed class Recorder
     {
         if (clock?.Observe(stamp) is not { } reason) return;
         live.Clear(); latest.Clear(); tethers.Clear();
+        lastMapWeather=null;
         Emit(stamp, new() { Type = "SegmentStart", Note = reason + "；实体/状态/连线缓存重建" });
         nextScan = 0;
+    }
+
+    private void ObserveMapWeather(ClockStamp stamp)
+    {
+        if (!stamp.InReplay || stamp.MapId is not > 0 || stamp.WeatherId is not > 0) return;
+        var context=(territoryId(),stamp.MapId.Value,stamp.WeatherId.Value);
+        if(context.Item1==0 || lastMapWeather==context)return;
+        lastMapWeather=context;
+        Emit(stamp,new() {Type="MapWeatherContext",Playback=stamp,Note=$"地图ID {context.Item2}；天气ID {context.Item3}；同地图天气变化作为下一P"});
     }
 
     private void Process(RawObservation r)
@@ -441,7 +458,7 @@ internal sealed class Recorder
         if(exported==null) return;
         e=exported;
         e = e with { Sequence = ++sequence, Segment = clock.Segment, ElapsedMs = clock.Elapsed(stamp), ReplayMs = stamp.ReplayMs, EncounterMs = stamp.EncounterMs,
-            Utc = stamp.Utc, TerritoryId = territoryId() };
+            Utc = stamp.Utc, TerritoryId = territoryId(), MapId=e.MapId??stamp.MapId, WeatherId=e.WeatherId??stamp.WeatherId };
         var ranges = writer.Write(e) ? draft.Observe(e) : [];
         recent.Enqueue(e);
         while (recent.Count > 600) recent.Dequeue();

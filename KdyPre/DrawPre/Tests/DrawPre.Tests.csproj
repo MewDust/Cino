@@ -13,6 +13,10 @@
     <Compile Include="../RangeAnchor.cs" Link="RangeAnchor.cs" />
     <Compile Include="../RangeAssociations.cs" Link="RangeAssociations.cs" />
     <Compile Include="../RotationSequences.cs" Link="RotationSequences.cs" />
+    <Compile Include="../GroundFireSequences.cs" Link="GroundFireSequences.cs" />
+    <Compile Include="../DraftPhases.cs" Link="DraftPhases.cs" />
+    <Compile Include="../KdyDraftPhases.cs" Link="KdyDraftPhases.cs" />
+    <Compile Include="../KdyDraftGroundFires.cs" Link="KdyDraftGroundFires.cs" />
     <Compile Include="../KdyDraftRotations.cs" Link="KdyDraftRotations.cs" />
     <Compile Include="../KdyDraftFacings.cs" Link="KdyDraftFacings.cs" />
     <Compile Include="../CastFacingRelations.cs" Link="CastFacingRelations.cs" />

@@ -69,7 +69,7 @@ public static partial class KdyDraftGenerator
         _environmentState.Clear(); _environmentDrawn.Clear(); _environmentSuppressed.Clear(); _environmentHandoffUntil.Clear();
         _helperInvalidated.Clear();
         _previewLinks.Clear();
-        _appearanceDrawn.Clear(); _appearanceEnded.Clear(); ResetRotationStateLocked();
+        _appearanceDrawn.Clear(); _appearanceEnded.Clear(); ResetRotationStateLocked(); _groundFireRuns.Clear();
     }
 
     private static bool TryPreviewNumber(string text, HashSet<uint> expected, out uint value)
@@ -140,6 +140,7 @@ public static partial class KdyDraftGenerator
         for (var n = 0; n < _environmentLayouts.Length; n++)
         {
             var layout = _environmentLayouts[n];
+            if (!DraftSkillAllowed(layout.Action)) continue;
             if (!_environmentState.TryGetValue(layout.Scope, out var state)) continue;
             var valid = true;
             for (var i = 0; i < layout.Indices.Length; i++)
@@ -268,7 +269,7 @@ public static partial class KdyDraftGenerator
         {
             if (obj.Address == 0 || (byte)obj.ObjectKind != 2 || !_appearanceSpecs.TryGetValue(obj.DataId, out var spec)) continue;
             var id = obj.GameObjectId; seen.Add(id);
-            if (!EnableRanges || !EnableAppearanceRanges || _appearanceEnded.Contains(id))
+            if (!EnableRanges || !EnableAppearanceRanges || !DraftSkillAllowed(spec.Action) || _appearanceEnded.Contains(id))
             { if (_appearanceDrawn.Remove(id, out var old)) accessory.Method.RemoveDraw("^" + old + "$" ); continue; }
             if (_appearanceDrawn.ContainsKey(id)) continue;
             var dp = accessory.Data.GetDefaultDrawProperties();

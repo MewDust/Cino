@@ -33,6 +33,7 @@ public static partial class KdyDraftGenerator
             && session.MarkerIds.Length == 0 && session.TetherIds.Length == 0) throw new InvalidOperationException("已有记录中没有匹配的技能、EObj或机制信号。");
         var plans = selected.Select(s=>Plan(s,options)).ToArray();
         var sequenceFollows=RotationPlans(session,options).Select(r=>r.Sequence.FollowActionId).ToHashSet();
+        var groundFireIds=GroundFirePlans(session,options).SelectMany(r=>new[] {r.Sequence.SeedAction.Id,r.Sequence.FollowAction.Id}).ToHashSet();
         var waveGroups = BuildWaveGroups(plans);
         var guid = options.ScriptGuid == Guid.Empty ? Guid.NewGuid() : options.ScriptGuid;
         var className = "DrawPreDraft_" + guid.ToString("N");
@@ -49,6 +50,7 @@ public static partial class KdyDraftGenerator
             "无独立读条的技能默认保留TODO；同实例、固定原点、稳定步进/间隔及方向头标共同证明的连续旋转可按前一轮结算预警下一轮。",
             "普通AOE到读条结束即销毁，不叠加效果包延迟；取消读条、来源移除和重置也清图。",
             "同组只展示当前最早结束的一波，同波次可同时显示；不把多波并集当成单次全场AOE。",
+            "已确认的步进地火例外：从本次读条起点和朝向提前显示整条已观测路径；每次实际判定只清理该来源的对应一格，不套普通分波隐藏后续落点。",
             "跨ID自动分组需重复的同类不同来源、有效且重叠的读条证据；取消读条不作为波次依据。",
             "OmenDelay保留原始字节供核对，不据未确认单位套用固定预兆延迟；不读取本机脚本补参数。",
             "明确关联的实体出现、环境盘面显现及helper连线可提前显示本场范围候选；短读条接管，状态撤销或物件结束清图。",
@@ -85,6 +87,8 @@ public static partial class KdyDraftGenerator
         AppendPreviewFields(b,session,options);
         AppendRotationFields(b,session,options);
         AppendFacingFields(b,session,options);
+        AppendGroundFireFields(b,session,options);
+        AppendPhaseFields(b,session);
         L("    public void Init(ScriptAccessory accessory)"); L("    {"); L("        lock (_gate)"); L("        {");
         L("            _accessory = accessory;"); L("            _disposed = false;"); L("            _serial = 0;");
         L("            _active.Clear();"); L("            accessory.Method.RemoveDraw(\"^\" + Prefix + \".*\");");
@@ -94,9 +98,13 @@ public static partial class KdyDraftGenerator
         L("            _lastNow = double.NaN;");
         L("            _draftClock = new(); _clockEpoch = 0;");
         L("            ResetPreviewStateLocked();");
+        L("            ResetDraftPhaseLocked();");
         L("            _frameHandle = accessory.Method.RegistFrameworkUpdateAction(UpdateDraftFrame, onMainThread: true, registrationKey: Prefix + \"Frame\");");
         L("        }"); L("    }");
-        foreach (var plan in plans)
+        foreach (var phaseGroup in plans.GroupBy(p=>PhaseGroup(session,p.Evidence.Action.Id)).OrderBy(g=>g.Min(p=>SkillPhases(session,p.Evidence.Action.Id).DefaultIfEmpty(int.MaxValue).Min())))
+        {
+        L(); L("    #region " + phaseGroup.Key);
+        foreach (var plan in phaseGroup)
         {
             var s = plan.Evidence; var a = s.Action; var name = Name(a);
             var conditions = new List<string> { "ActionId:" + a.Id };
@@ -130,6 +138,8 @@ public static partial class KdyDraftGenerator
                     L("        lock (_gate)"); L("        {");
                     L("            if (_disposed || !EnableRanges || ev.SourceId == 0) return;");
                     L("            var now = DraftNowMs(); // 跳转先清理旧代次，再建立本次读条。");
+                    L($"            if (!DraftSkillAllowed(Action_{a.Id})) return; // 共用ID保留本场观察到的多个P。");
+                    if(groundFireIds.Contains(a.Id)) L("            if (StartGroundFireLocked(ev, accessory, now)) return; // 步进地火独立管理各落点，避免起点重复和整条提前清图。");
                     if (plan.Anchor == "Target") L("            if (ev.TargetId == 0 || ev.TargetId == 0xE0000000) return;");
                     if (plan.SnapshotPosition && plan.Anchor is "Source" or "Target")
                         L($"            if (!TrySnapshotPosition(accessory, ev.{(plan.Anchor == "Source" ? "SourceId" : "TargetId")}, out var lockedPosition)) return;");
@@ -196,10 +206,12 @@ public static partial class KdyDraftGenerator
             else
             {
                 L($"        // 数字技能ID {a.Id}；文字技能ID：{Comment(name)}。");
-                L(sequenceFollows.Contains(a.Id)?"        // 此ID的连续旋转由 AdvanceRotation 在前一轮结算时绘制下一轮；这里保留独立基础范围的缺项说明。":"        // TODO：结算时才收到此事件；不能把结算后绘图冒充提前预警。");
+                L(groundFireIds.Contains(a.Id)?"        // 已确认的步进地火由起手读条提前显示路径；AdvanceGroundFire 按本次来源/落点逐格销毁。这里保留独立读条的缺项说明。":sequenceFollows.Contains(a.Id)?"        // 此ID的连续旋转由 AdvanceRotation 在前一轮结算时绘制下一轮；这里保留独立基础范围的缺项说明。":"        // TODO：结算时才收到此事件；不能把结算后绘图冒充提前预警。");
                 foreach (var missing in plan.Missing) L("        // TODO：" + Comment(missing));
             }
             L("    }");
+        }
+        L("    #endregion");
         }
         if (options.IncludeMechanicStubs)
         {
@@ -228,6 +240,8 @@ public static partial class KdyDraftGenerator
         AppendPreviewMethods(b);
         AppendRotationMethods(b);
         AppendFacingMethods(b);
+        AppendGroundFireMethods(b);
+        AppendPhaseMethods(b);
         L();
         L("    private string BeginDrawLocked(ulong source, uint action, ScriptAccessory accessory)");
         L("    {"); L("        var key = (source, action);");
@@ -259,6 +273,7 @@ public static partial class KdyDraftGenerator
         L("            if (_frameHandle.Length > 0) _accessory?.Method.UnregistFrameworkUpdateAction(_frameHandle);");
         L("            _frameHandle = \"\";");
         L("            ResetPreviewStateLocked();");
+        L("            ResetDraftPhaseLocked();");
         L("            _accessory?.Method.RemoveDraw(\"^\" + Prefix + \".*\");");
         L("        }"); L("    }"); L("}");
         return new(b.ToString(), ExportNames.Safe(title) + ".cs", plans, notes.ToArray());
@@ -269,7 +284,9 @@ public static partial class KdyDraftGenerator
         using var retentionLease=RecordingRetention.Protect(recordDirectory);
         options=DraftRules.Load(options);
         var rotations=RotationPlans(session,options).Select(r=>r.Sequence).ToArray();
-        var sequenceIds=rotations.Select(r=>r.FollowActionId).ToHashSet();
+        var groundFires=GroundFirePlans(session,options).Select(r=>r.Sequence).ToArray();
+        var groundFireIds=groundFires.SelectMany(r=>new[] {r.SeedAction.Id,r.FollowAction.Id}).ToHashSet();
+        var sequenceIds=rotations.Select(r=>r.FollowActionId).Concat(groundFireIds).ToHashSet();
         var code = Generate(session, options);
         var folder = Path.Combine(Path.GetFullPath(recordDirectory), "KdyDrafts");
         Directory.CreateDirectory(folder);
@@ -290,10 +307,12 @@ public static partial class KdyDraftGenerator
                 omenId = p.Evidence.Action.OmenId, omenPath = p.Evidence.Action.OmenPath,
                 omenAllyPath = p.Evidence.Action.OmenAllyPath, omenAltId = p.Evidence.Action.OmenAltId,
                 omenAltPath = p.Evidence.Action.OmenAltPath, omenAltAllyPath = p.Evidence.Action.OmenAltAllyPath,
-                p.ExcludedAsRaidwide, lifetime = sequenceIds.Contains(p.Evidence.Action.Id)?"前一轮结算后只显示下一轮；按机制时钟和实际结算清理":"读条结束", waves = p.Evidence.Windows, omenDelaysRaw = p.Evidence.OmenDelaysRaw,
+                p.ExcludedAsRaidwide, lifetime = groundFireIds.Contains(p.Evidence.Action.Id)?"起手读条显示已确认的整条步进路径；实际判定按来源和落点逐格销毁":sequenceIds.Contains(p.Evidence.Action.Id)?"前一轮结算后只显示下一轮；按机制时钟和实际结算清理":"读条结束", waves = p.Evidence.Windows, omenDelaysRaw = p.Evidence.OmenDelaysRaw,
                 observedEndToEffectMs = p.Evidence.EffectExtraMs }),
             eobjs = session.EObjs, statuses = session.Statuses, environments = session.Environments,
             appearanceRanges=session.AppearanceRanges, environmentRanges=session.EnvironmentRanges, rotationSequences=rotations, castFacingRelations=FacingRelations(session,options), helpers=session.Helpers,
+            groundFireSequences=groundFires,
+            phases=session.Phases, hasWeatherContext=session.HasWeatherContext,
             options.RaidwideRadiusThreshold, options.RaidwideSkillFilter,
         }, JsonFormat.Pretty), new UTF8Encoding(false));
         var rulesPath = Path.Combine(folder, Path.GetFileNameWithoutExtension(code.FileName) + ".rules.json");

@@ -56,6 +56,9 @@ public sealed record DraftSession(string Label, uint[] Territories, DraftSkill[]
     public AppearanceRange[] AppearanceRanges { get; init; } = [];
     public HelperRoleSummary[] Helpers { get; init; } = [];
     public RotationSequence[] RotationSequences { get; init; } = [];
+    public GroundFireSequence[] GroundFireSequences { get; init; } = [];
+    public DraftPhase[] Phases { get; init; } = [];
+    public bool HasWeatherContext { get; init; }
     public CastFacingRelation[] CastFacingRelations { get; init; } = [];
 }
 
@@ -88,6 +91,8 @@ public sealed class KdyDraftCapture
     private readonly RangeAssociationCapture associations = new();
     private readonly RotationSequenceCapture rotations = new();
     private readonly CastFacingCapture facings = new();
+    private readonly GroundFireSequenceCapture groundFires = new();
+    private readonly DraftPhaseCapture phases = new();
     public int SkillCount => skills.Count;
     public int EObjCount => eobjs.TypeCount;
     public int MechanicCount => mechanics.Count;
@@ -102,6 +107,8 @@ public sealed class KdyDraftCapture
         associations.Reset();
         rotations.Reset();
         facings.Reset();
+        groundFires.Reset();
+        phases.Reset();
     }
 
     public EObjRangeEvidence[] Observe(TimelineEvent e)
@@ -142,11 +149,15 @@ public sealed class KdyDraftCapture
         if (e.Type == "ObservationError") notes.Add("原始记录存在采集异常，须检查对应时间线。");
         if (e.Type == "TargetIcon" && e.Id.HasValue) markers.Add(e.Id.Value);
         if(e.Type is not ("StartCasting" or "ActionEffect")) rotations.Observe(e);
+        if(e.Type is not ("StartCasting" or "ActionEffect")) groundFires.Observe(e);
+        if(e.Type is not ("StartCasting" or "ActionEffect")) phases.Observe(e);
         if (e.Type.StartsWith("Tether", StringComparison.Ordinal) && e.Id.HasValue) tethers.Add(e.Id.Value);
         if (e.Type is not ("StartCasting" or "ActionEffect") || e.Action is not { ActionType: 1 } action) return [];
         if (e.SourceIsPlayer || action.IsPlayerAction || action.IsAutoAttack || IsNormalAttack(action) || IsPlayerOwned(e.SourceId, e.Source)) return [];
         associations.Cast(e);
         rotations.Observe(e);
+        groundFires.Observe(e);
+        phases.Observe(e);
         facings.ObserveCast(e);
         if (!skills.TryGetValue(action.Id, out var skill)) skills[action.Id] = skill = new(action);
         if (action.Found) skill.Action = action;
@@ -207,12 +218,17 @@ public sealed class KdyDraftCapture
         if (associations.Truncated) notes.Add("出现/环境与范围关联样本达到上限，提前范围仅基于已保留样本。");
         if (rotations.Truncated) notes.Add("连续旋转关联样本达到上限，旋转候选仅基于已保留样本。");
         if (facings.Truncated) notes.Add("读条朝向关联样本达到上限，朝向修正仅基于已保留样本。");
+        if (groundFires.Truncated) notes.Add("步进地火样本达到上限，路径候选仅基于已保留的完整连续链。");
+        if (phases.Truncated) notes.Add("天气分P样本达到上限；未记录的阶段不自动补全。");
         var entities=npcTypes.Values.Where(n => !IsPlayerOwned(n.EntityId,n)).OrderBy(n => n.DataId).ToArray();
         var environmentRanges=associations.Environments(); var appearanceRanges=associations.Appearances();
         return new(label, territories, rows, markers.Order().ToArray(), tethers.Order().ToArray(),
             entities, partial, notes.ToArray())
         { EObjs = eobjs.Snapshot(), Statuses = mechanics.Statuses(), Environments = mechanics.Environments(),
             EnvironmentRanges=environmentRanges,AppearanceRanges=appearanceRanges,RotationSequences=rotations.Snapshot(),CastFacingRelations=facings.Snapshot(),
+            GroundFireSequences=groundFires.Snapshot(),
+            Phases=phases.Snapshot(),
+            HasWeatherContext=phases.HasWeatherContext,
             Helpers=HelperRoles.Build(entities,rows,environmentRanges,appearanceRanges) };
     }
 

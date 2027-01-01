@@ -33,6 +33,8 @@ public sealed record ClockStamp(DateTimeOffset Utc, long MonotonicMs, double? Re
     public double? RawReplayPosition { get; init; }
     public double? ReplayUnitScale { get; init; }
     public int TimebaseEpoch { get; init; }
+    public uint? MapId { get; init; }
+    public byte? WeatherId { get; init; }
 }
 
 public sealed record EntityInfo
@@ -128,6 +130,8 @@ public sealed record RawObservation
 
 public sealed record TimelineEvent
 {
+    public uint? MapId { get; init; }
+    public byte? WeatherId { get; init; }
     public float? PacketSourceRotation { get; init; }
     public float? SourceObjectRotation { get; init; }
     public long Sequence { get; init; }

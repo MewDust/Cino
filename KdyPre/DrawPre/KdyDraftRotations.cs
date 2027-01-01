@@ -67,6 +67,7 @@ public static partial class KdyDraftGenerator
         {
             if(_disposed || _rotationSpecs.Length==0)return;
             var now=DraftNowMs(); ClearRotationLocked(ev.SourceId,accessory);
+            if(!DraftSkillAllowed(ev.ActionId))return;
             foreach(var spec in _rotationSpecs)
                 if(ev.ActionId==spec.Seed && SourceTypeKey(ev,accessory)==spec.Data.ToString(CultureInfo.InvariantCulture) && float.IsFinite(ev.SourceRotation))
                 {
