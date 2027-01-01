@@ -94,7 +94,8 @@ internal sealed class Recorder
         CheckClock(stamp);
         sawReplay |= stamp.InReplay;
         if (playbackContext is not { } previous || previous.InReplay != stamp.InReplay ||
-            previous.RecordingTimestamp != stamp.RecordingTimestamp || previous.Speed != stamp.Speed || previous.Paused != stamp.Paused)
+            previous.RecordingTimestamp != stamp.RecordingTimestamp || previous.Speed != stamp.Speed || previous.Paused != stamp.Paused ||
+            previous.ReplayUnitScale != stamp.ReplayUnitScale || previous.TimebaseEpoch != stamp.TimebaseEpoch)
         {
             playbackContext = stamp;
             Emit(stamp, new() { Type = "ReplayContext", Playback = stamp });
@@ -194,7 +195,7 @@ internal sealed class Recorder
             Emit(r.Stamp, new()
             {
                 Type = r.Type, SourceId = sid, TargetId = tid, Source = source, Target = Resolve(tid),
-                Action = info, SpellId = r.SpellId, CastSeconds = r.CastSeconds,
+                Action = info, SpellId = r.SpellId, CastSeconds = r.CastSeconds, OmenDelayRaw = r.OmenDelayRaw,
                 GlobalSequence = r.GlobalSequence, EffectPosition = r.EffectPosition,
                 PositionBasis = r.Type == "StartCasting" ? "读条包压缩坐标，可能为占位值" : "原生技能效果回调目标位置，可能为占位值",
                 Targets = r.Targets,
@@ -397,7 +398,7 @@ internal sealed class Recorder
         var exported=privacy.Apply(e);
         if(exported==null) return;
         e=exported;
-        e = e with { Sequence = ++sequence, Segment = clock.Segment, ElapsedMs = clock.Elapsed(stamp), ReplayMs = stamp.ReplayMs,
+        e = e with { Sequence = ++sequence, Segment = clock.Segment, ElapsedMs = clock.Elapsed(stamp), ReplayMs = stamp.ReplayMs, EncounterMs = stamp.EncounterMs,
             Utc = stamp.Utc, TerritoryId = territoryId() };
         var ranges = writer.Write(e) ? draft.Observe(e) : [];
         recent.Enqueue(e);

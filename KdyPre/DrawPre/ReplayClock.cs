@@ -6,16 +6,26 @@ namespace DrawPre;
 internal static unsafe class ReplayClock
 {
     private static string title = "";
+    private static readonly object gate = new();
+    private static readonly ReplayTimebase timebase = new();
     public static ClockStamp Read(bool updateTitle = false)
     {
+        lock (gate)
+        {
         var replay = ContentsReplayManager.StaticAddressPointers.pInstance;
         var active = replay != null && (replay->PlaybackControls & ContentsReplayPlaybackControl.InPlayback) != 0;
         if (active && updateTitle) title = replay->ReplayTitle.ToString();
-        var ms = active && float.IsFinite(replay->PositionMs) ? (double?)replay->PositionMs : null;
-        return new(DateTimeOffset.UtcNow, (long)(Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency),
-            ms, active, active && (replay->PlaybackControls & ContentsReplayPlaybackControl.Paused) != 0,
-            active ? replay->PlaybackSpeed : 1, replay == null ? 0 : replay->GameBuildRevision,
+        var mono = (long)(Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency);
+        var raw = active ? replay->PositionMs : 0;
+        var paused = active && (replay->PlaybackControls & ContentsReplayPlaybackControl.Paused) != 0;
+        var speed = active ? replay->PlaybackSpeed : 1;
+        var reading = timebase.Read(mono, active, raw, paused, speed, active ? replay->Header.Timestamp : 0);
+        return new(DateTimeOffset.UtcNow, mono,
+            reading.ReplayMs, active, paused,
+            speed, replay == null ? 0 : replay->GameBuildRevision,
             active ? replay->Header.Timestamp : 0, active ? replay->Header.ContentFinderConditionId : (ushort)0,
-            active ? title : "");
+            active ? title : "") { EncounterMs = reading.TimeMs, RawReplayPosition = active ? raw : null,
+                ReplayUnitScale = reading.Scale, TimebaseEpoch = reading.Epoch };
+        }
     }
 }

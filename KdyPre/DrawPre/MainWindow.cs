@@ -22,8 +22,6 @@ internal sealed class MainWindow(Recorder recorder, NativeCapture native, Config
     private float draftRaidwideRadius = 40;
     private string draftRaidwideIds = "";
     private string draftRules = "";
-    private bool draftReferences = true;
-    private string draftReferenceDirectory = "";
     private bool draftSequential = true;
     public void Open() => open = true;
 
@@ -167,13 +165,6 @@ internal sealed class MainWindow(Recorder recorder, NativeCapture native, Config
         ImGui.SetNextItemWidth(160);
         if (ImGui.InputInt("覆盖区域ID（0=读取记录）", ref draftTerritory)) draftTerritory = Math.Max(0, draftTerritory);
         ImGui.Checkbox("同时生成头标、连线、Buff及环境控制的待补入口", ref draftMechanics);
-        ImGui.Checkbox("参考本机ScriptCache的同区域/同技能常量绘制", ref draftReferences);
-        if (draftReferences)
-        {
-            ImGui.SetNextItemWidth(620);
-            ImGui.InputText("KDY脚本目录（留空使用默认ScriptCache）", ref draftReferenceDirectory,2048);
-            ImGui.TextDisabled("静态解析源码，来源和冲突写入.references.json；人工修订优先，参考代码不会被执行。");
-        }
         ImGui.SetNextItemWidth(620);
         ImGui.InputText("范围修订 JSON（可选，按数字技能ID）", ref draftRules,2048);
         ImGui.TextDisabled("生成时附带.rules.json模板。填写月环内径/角度/锚点及依据、设enabled=true后，可在此选入重新生成。");
@@ -188,8 +179,7 @@ internal sealed class MainWindow(Recorder recorder, NativeCapture native, Config
             generateDraft(new() { ScriptName = draftName, Author = draftAuthor, SkillFilter = draftFilter,
                 TerritoryOverride = (uint)draftTerritory, IncludeMechanicStubs = draftMechanics,
                 MarkAsIncomplete = draftFragment, SequentialRanges = draftSequential,
-                RaidwideRadiusThreshold = draftRaidwideRadius, RaidwideSkillFilter = draftRaidwideIds, GeometryRulesPath = draftRules,
-                UseScriptReferences = draftReferences, ScriptReferenceDirectory = draftReferenceDirectory }, draftSource);
+                RaidwideRadiusThreshold = draftRaidwideRadius, RaidwideSkillFilter = draftRaidwideIds, GeometryRulesPath = draftRules }, draftSource);
         ImGui.SameLine();
         if (ImGui.Button("打开生成目录")) draftFolder();
         ImGui.TextWrapped(draftStatus());

@@ -18,8 +18,19 @@ public static partial class KdyDraftGenerator
                 || a.SnapshotPosition!=b.SnapshotPosition || a.FacingMode!=b.FacingMode
                 || a.RotationOffsetDegrees!=b.RotationOffsetDegrees || a.Offset!=b.Offset) continue;
             if(!a.Evidence.SourceDataIds.Intersect(b.Evidence.SourceDataIds).Any()) continue;
-            if(!a.Evidence.Windows.Any(x=>b.Evidence.Windows.Any(y=>x.Segment==y.Segment &&
-                Math.Abs(x.StartMs-y.StartMs)<=500 && Math.Abs(x.EndMs-y.EndMs)>=250 && Math.Abs(x.EndMs-y.EndMs)<=30000))) continue;
+            // Same-source casts replace one another; they are not simultaneous waves.
+            // Require repeated, non-cancelled observations rather than a single coincidence.
+            var matches=a.Evidence.Windows.Where(x=>!x.Cancelled && x.EffectAtMs.HasValue && x.SourceDataId>0 && x.SourceId.Length>0)
+                .Where(x=>b.Evidence.Windows.Any(y=>!y.Cancelled && y.EffectAtMs.HasValue && x.Segment==y.Segment &&
+                    x.SourceDataId==y.SourceDataId && y.SourceId.Length>0 && x.SourceId!=y.SourceId &&
+                    Math.Abs(x.StartMs-y.StartMs)<=500 && Math.Min(x.EndMs,y.EndMs)>Math.Max(x.StartMs,y.StartMs) &&
+                    Math.Abs(x.EndMs-y.EndMs)>=250 && Math.Abs(x.EndMs-y.EndMs)<=30000))
+                .OrderBy(x=>x.Segment).ThenBy(x=>x.StartMs).ToArray();
+            var support=0; var lastSegment=int.MinValue; var batchStart=double.NegativeInfinity;
+            foreach(var match in matches)
+                if(match.Segment!=lastSegment || match.StartMs-batchStart>1000)
+                { support++; lastSegment=match.Segment; batchStart=match.StartMs; }
+            if(support<2) continue;
             var ar=Root(a.Evidence.Action.Id); var br=Root(b.Evidence.Action.Id);
             parent[Math.Max(ar,br)]=Math.Min(ar,br);
         }
@@ -32,6 +43,8 @@ public static partial class KdyDraftGenerator
         var candidates=e.Ranges.Select(r=>r with { Action=OmenGeometry.Complete(r.Action) })
             .Where(r=>KdyDraftCapture.Matches(r.Action,options.SkillFilter)).ToArray();
         if(candidates.Length==0) return new EObjPlan(e,null,true,[]);
+        // Nearby unrelated mechanics cannot broaden the active-state set of a direct link.
+        if(candidates.Any(r=>r.DirectAssociation)) candidates=candidates.Where(r=>r.DirectAssociation).ToArray();
         var action=candidates[0].Action;
         // A DataId with different associated geometries is left as TODO instead of choosing one arbitrarily.
         if(candidates.Any(r=>r.Action.CastType!=action.CastType)) return new EObjPlan(e,null,true,[]);
@@ -53,6 +66,8 @@ public static partial class KdyDraftGenerator
         b.AppendLine("    [UserSetting(\"启用仅空间邻近关联的EObj范围（需先确认）\")] public bool EnableSpatialEObjRanges { get; set; } = false;");
         b.AppendLine("    private string _frameHandle = \"\";");
         b.AppendLine("    private double _lastNow = double.NaN;");
+        b.AppendLine("    private ReplayTimebase _draftClock = new();");
+        b.AppendLine("    private int _clockEpoch;");
         b.AppendLine("    private sealed class PendingAoe { public string Name; public string BaseGroup; public string Group; public double BatchStart; public double End; public Action<int> Send; public bool Visible; }");
         b.AppendLine("    private readonly Dictionary<(ulong Source, uint Action), PendingAoe> _pending = new();");
         b.AppendLine("    private readonly Dictionary<ulong, string> _eobjDraws = new();");
@@ -104,7 +119,7 @@ public static partial class KdyDraftGenerator
     {
         rotation = 0;
         Vector3 origin;
-        if (anchor == "EffectPosition") origin = ev.EffectPosition;
+        if (anchor == "EffectPosition") { if (!TryEventPosition(ev, accessory, out origin)) return false; }
         else if (!TrySnapshotPosition(accessory, anchor == "Target" ? ev.TargetId : ev.SourceId, out origin)) return false;
         if (!TrySnapshotPosition(accessory, ev.TargetId, out var target)) return false;
         var delta = target - origin;
@@ -113,16 +128,43 @@ public static partial class KdyDraftGenerator
         return true;
     }
 
-    private static unsafe double DraftNowMs()
+    private static bool TryEventPosition(Event ev, ScriptAccessory accessory, out Vector3 position)
     {
-        var r = FFXIVClientStructs.FFXIV.Client.Game.ContentsReplayManager.StaticAddressPointers.pInstance;
-        if (r != null && (r->PlaybackControls & FFXIVClientStructs.FFXIV.Client.Game.ContentsReplayPlaybackControl.InPlayback) != 0 && float.IsFinite(r->PositionMs)) return r->PositionMs;
-        return Environment.TickCount64;
+        position = ev.EffectPosition;
+        if (!float.IsFinite(position.X) || !float.IsFinite(position.Y) || !float.IsFinite(position.Z)) return false;
+        if (position.LengthSquared() >= .01f) return true;
+        return (TrySnapshotPosition(accessory, ev.SourceId, out var source) && Vector3.Distance(source, position) <= .5f)
+            || (TrySnapshotPosition(accessory, ev.TargetId, out var target) && Vector3.Distance(target, position) <= .5f);
     }
 
-    private void QueueAoeLocked(ulong source, uint action, string group, int duration, Action<int> send)
+    private static string SourceTypeKey(Event ev, ScriptAccessory accessory)
     {
-        var now = DraftNowMs();
+        if (uint.TryParse(ev["SourceDataId"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var dataId) && dataId > 0)
+            return dataId.ToString(CultureInfo.InvariantCulture);
+        foreach (var obj in accessory.Data.Objects)
+            if (obj.Address != 0 && (obj.GameObjectId == ev.SourceId || obj.EntityId == ev.SourceId) && obj.DataId > 0)
+                return obj.DataId.ToString(CultureInfo.InvariantCulture);
+        return "Instance_" + ev.SourceId; // Unknown types cannot merge different actors.
+    }
+
+    private unsafe double DraftNowMs()
+    {
+        var r = FFXIVClientStructs.FFXIV.Client.Game.ContentsReplayManager.StaticAddressPointers.pInstance;
+        var active = r != null && (r->PlaybackControls & FFXIVClientStructs.FFXIV.Client.Game.ContentsReplayPlaybackControl.InPlayback) != 0;
+        var paused = active && (r->PlaybackControls & FFXIVClientStructs.FFXIV.Client.Game.ContentsReplayPlaybackControl.Paused) != 0;
+        var reading = _draftClock.Read(Environment.TickCount64, active, active ? r->PositionMs : 0,
+            paused, active ? r->PlaybackSpeed : 1, active ? r->Header.Timestamp : 0);
+        if (reading.Epoch != _clockEpoch)
+        {
+            _clockEpoch = reading.Epoch;
+            _pending.Clear(); _active.Clear(); _finished.Clear(); _eobjDraws.Clear(); _endedEobjs.Clear();
+            _accessory?.Method.RemoveDraw("^" + Prefix + ".*");
+        }
+        return reading.TimeMs;
+    }
+
+    private void QueueAoeLocked(ulong source, uint action, string group, double now, int duration, Action<int> send)
+    {
         var cohort = group.StartsWith("Manual_", StringComparison.Ordinal) ? group : "";
         var earliestStart = double.PositiveInfinity;
         if (cohort.Length == 0)
@@ -203,6 +245,18 @@ public static partial class KdyDraftGenerator
         if (_active.TryGetValue((source, action), out var name)) { _active.Remove((source, action)); accessory.Method.RemoveDraw("^" + name + "$"); }
     }
 
+    [ScriptMethod(name: "同来源新技能替代清图", eventType: EventTypeEnum.StartCasting, userControl: false)]
+    public void ReplaceDraftCast(Event ev, ScriptAccessory accessory)
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            DraftNowMs();
+            foreach (var key in new List<(ulong Source, uint Action)>(_active.Keys))
+                if (key.Source == ev.SourceId && key.Action != ev.ActionId) ClearSkillLocked(key.Source, key.Action, accessory);
+        }
+    }
+
     [ScriptMethod(name: "取消读条清图", eventType: EventTypeEnum.CancelAction, userControl: false)]
     public void CancelDraftCast(Event ev, ScriptAccessory accessory)
     {
@@ -223,5 +277,12 @@ public static partial class KdyDraftGenerator
         }
     }
 """);
+        using var stream=typeof(KdyDraftGenerator).Assembly.GetManifestResourceStream("DrawPre.ReplayTimebase.cs")
+            ?? throw new InvalidOperationException("缺少草稿回放时钟模板。");
+        using var reader=new StreamReader(stream);
+        var clockSource=reader.ReadToEnd();
+        var declaration=clockSource.IndexOf("internal sealed class ReplayTimebase",StringComparison.Ordinal);
+        if(declaration<0) throw new InvalidOperationException("草稿回放时钟模板不完整。");
+        b.AppendLine(clockSource[declaration..].Replace("internal sealed class ReplayTimebase","private sealed class ReplayTimebase",StringComparison.Ordinal));
     }
 }

@@ -27,7 +27,13 @@ public sealed record Point(float X, float Y, float Z)
 
 public sealed record ClockStamp(DateTimeOffset Utc, long MonotonicMs, double? ReplayMs,
     bool InReplay, bool Paused, float Speed, uint Revision, uint RecordingTimestamp,
-    ushort ContentFinderId, string ReplayTitle);
+    ushort ContentFinderId, string ReplayTitle)
+{
+    public double? EncounterMs { get; init; }
+    public double? RawReplayPosition { get; init; }
+    public double? ReplayUnitScale { get; init; }
+    public int TimebaseEpoch { get; init; }
+}
 
 public sealed record EntityInfo
 {
@@ -101,6 +107,7 @@ public sealed record RawObservation
     public ushort SpellId { get; init; }
     public byte ActionType { get; init; }
     public float? CastSeconds { get; init; }
+    public byte? OmenDelayRaw { get; init; }
     public uint? GlobalSequence { get; init; }
     public Point? EffectPosition { get; init; }
     public Point? SourcePosition { get; init; }
@@ -123,6 +130,7 @@ public sealed record TimelineEvent
     public int Segment { get; init; }
     public double ElapsedMs { get; init; }
     public double? ReplayMs { get; init; }
+    public double? EncounterMs { get; init; }
     public DateTimeOffset Utc { get; init; }
     public uint TerritoryId { get; init; }
     public ClockStamp? Playback { get; init; }
@@ -139,6 +147,7 @@ public sealed record TimelineEvent
     public ActionInfo? Action { get; init; }
     public ushort? SpellId { get; init; }
     public float? CastSeconds { get; init; }
+    public byte? OmenDelayRaw { get; init; }
     public float? StatusRemainingSeconds { get; init; }
     public uint? GlobalSequence { get; init; }
     public Point? EffectPosition { get; init; }

@@ -134,13 +134,9 @@ public sealed class PlayerRecordFilter(Func<ulong,EntityInfo?>? resolve = null)
     private string? AnchorHint(TimelineEvent e)
     {
         if(e.Type!="StartCasting") return null;
-        if(e.SourceId!=null && e.SourceId==e.TargetId) return "Source";
-        var point=e.EffectPosition;
-        if(point==null) return null;
         var target=e.Target?.Position!=null ? e.Target : resolve?.Invoke(Ids.Parse(e.TargetId??""));
-        if(target?.Position!=null && Vector3.Distance(point.Vector,target.Position.Vector)<=.5f) return "Target";
         var source=e.Source?.Position!=null ? e.Source : resolve?.Invoke(Ids.Parse(e.SourceId??""));
-        if(source?.Position!=null && Vector3.Distance(point.Vector,source.Position.Vector)<=.5f) return "Source";
-        return null;
+        var anchor=RangeAnchor.Resolve(e with { Source=source, Target=target });
+        return anchor=="Unknown" ? null : anchor;
     }
 }

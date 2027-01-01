@@ -18,11 +18,16 @@ public sealed record DraftOptions
     public bool SequentialRanges { get; init; } = true;
     public string GeometryRulesPath { get; init; } = "";
     public DraftSkillRule[] SkillRules { get; init; } = [];
-    public bool UseScriptReferences { get; init; } = true;
-    public string ScriptReferenceDirectory { get; init; } = "";
 }
 
-public sealed record DraftCastWindow(int Segment, double StartMs, double EndMs);
+public sealed record DraftCastWindow(int Segment, double StartMs, double EndMs)
+{
+    public string SourceId { get; init; } = "";
+    public uint SourceDataId { get; init; }
+    public bool Cancelled { get; init; }
+    public string EndReason { get; init; } = "读条到期";
+    public double? EffectAtMs { get; init; }
+}
 
 public sealed record DraftSkill
 {
@@ -36,6 +41,7 @@ public sealed record DraftSkill
     public uint[] SourceDataIds { get; init; } = [];
     public uint[] Territories { get; init; } = [];
     public DraftCastWindow[] Windows { get; init; } = [];
+    public byte[] OmenDelaysRaw { get; init; } = [];
 }
 
 public sealed record DraftSession(string Label, uint[] Territories, DraftSkill[] Skills,
@@ -58,11 +64,13 @@ public sealed class KdyDraftCapture
         public HashSet<string> Anchors = [];
         public HashSet<uint> DataIds = [], Territories = [];
         public List<DraftCastWindow> Windows = [];
+        public HashSet<byte> OmenDelaysRaw = [];
     }
     private readonly Dictionary<uint, Skill> skills = [];
     private readonly Dictionary<string, EntityInfo> actors = [];
     private readonly Dictionary<uint, EntityInfo> npcTypes = [];
-    private readonly Dictionary<(int Segment, string Source, uint Action), (double ReplayMs, float Duration)> casts = [];
+    private sealed record ActiveCast(Skill Skill, uint Action, double StartMs, float Duration, int WindowIndex);
+    private readonly Dictionary<(int Segment, string Source), ActiveCast> casts = [];
     private readonly HashSet<uint> markers = [], tethers = [];
     private readonly HashSet<string> notes = [];
     private string label = "ARR";
@@ -102,7 +110,19 @@ public sealed class KdyDraftCapture
             }
             if (entity.KindRaw != 1 && entity.DataId != 0) npcTypes[entity.DataId] = entity;
         }
-        if (e.Type == "SegmentStart") { actors.Clear(); casts.Clear(); }
+        if (e.Type == "SegmentStart")
+        {
+            foreach (var cast in casts.Values)
+                if (cast.WindowIndex >= 0 && cast.Skill.Windows[cast.WindowIndex].EffectAtMs == null)
+                    cast.Skill.Windows[cast.WindowIndex] = cast.Skill.Windows[cast.WindowIndex] with
+                        { Cancelled = true, EndReason = "分段切换，后续读条未追踪" };
+            actors.Clear(); casts.Clear();
+        }
+        if (e.Type == "ImportTimebaseNote" && e.Note != null) notes.Add(e.Note);
+        var now = e.EncounterMs ?? e.ReplayMs ?? e.ElapsedMs;
+        var actorId = e.SourceId ?? e.Entity?.EntityId;
+        if (e.Type is "CastCancel" or "EntityDespawnObserved" or "EObjRemoveObserved" && actorId != null)
+            EndCast(e.Segment, actorId, now, e.Type);
         if (e.Type == "ObservationError") notes.Add("原始记录存在采集异常，须检查对应时间线。");
         if (e.Type == "TargetIcon" && e.Id.HasValue) markers.Add(e.Id.Value);
         if (e.Type.StartsWith("Tether", StringComparison.Ordinal) && e.Id.HasValue) tethers.Add(e.Id.Value);
@@ -116,20 +136,32 @@ public sealed class KdyDraftCapture
         if (e.Type == "StartCasting")
         {
             skill.Casts++;
+            if (e.OmenDelayRaw.HasValue) skill.OmenDelaysRaw.Add(e.OmenDelayRaw.Value);
             if (e.CastSeconds is > 0 and <= 600 && float.IsFinite(e.CastSeconds.Value)) skill.Durations.Add(e.CastSeconds.Value);
             skill.Anchors.Add(Anchor(e));
-            if (e.ReplayMs.HasValue && e.CastSeconds is >0 && skill.Windows.Count < 1024)
-                skill.Windows.Add(new(e.Segment,e.ReplayMs.Value,e.ReplayMs.Value+e.CastSeconds.Value*1000));
-            if (e.ReplayMs.HasValue && e.SourceId != null && e.CastSeconds is > 0)
-                casts[(e.Segment, e.SourceId, action.Id)] = (e.ReplayMs.Value, e.CastSeconds.Value);
+            if (e.SourceId != null) EndCast(e.Segment, e.SourceId, now, "被同来源新读条替代");
+            if (e.SourceId != null && e.CastSeconds is > 0 and <= 600 && float.IsFinite(e.CastSeconds.Value))
+            {
+                var index = skill.Windows.Count < 1024 ? skill.Windows.Count : -1;
+                if (index >= 0) skill.Windows.Add(new(e.Segment, now, now + e.CastSeconds.Value * 1000)
+                    { SourceId = e.SourceId, SourceDataId = e.Source?.DataId ?? 0 });
+                casts[(e.Segment, e.SourceId)] = new(skill, action.Id, now, e.CastSeconds.Value, index);
+            }
         }
         else
         {
             skill.Effects++;
-            if (e.SourceId != null && e.ReplayMs.HasValue && casts.Remove((e.Segment, e.SourceId, action.Id), out var cast))
+            if (e.SourceId != null && casts.TryGetValue((e.Segment, e.SourceId), out var cast) && cast.Action == action.Id)
             {
-                var extra = e.ReplayMs.Value - cast.ReplayMs - cast.Duration * 1000;
-                if (extra is >= 0 and <= 5000 && skill.ExtraMs.Count < 256) skill.ExtraMs.Add((float)Math.Round(extra));
+                var extra = now - cast.StartMs - cast.Duration * 1000;
+                // Early packets may belong to the previous use of this ID. They cannot
+                // consume the current cast, just as runtime cleanup cannot cancel it.
+                if (extra is >= -50 and <= 5000)
+                {
+                    casts.Remove((e.Segment, e.SourceId));
+                    if (extra >= 0 && skill.ExtraMs.Count < 256) skill.ExtraMs.Add((float)Math.Round(extra));
+                    if (cast.WindowIndex >= 0) skill.Windows[cast.WindowIndex] = skill.Windows[cast.WindowIndex] with { EffectAtMs = now };
+                }
             }
         }
         return eobjs.Associate(e);
@@ -144,6 +176,7 @@ public sealed class KdyDraftCapture
             Shapes = s.Shapes.ToArray(), Anchors = s.Anchors.Order().ToArray(),
             SourceDataIds = s.DataIds.Order().ToArray(), Territories = s.Territories.Order().ToArray(),
             Windows = s.Windows.ToArray(),
+            OmenDelaysRaw = s.OmenDelaysRaw.Order().ToArray(),
         }).ToArray();
         var territories = rows.SelectMany(s => s.Territories).Where(t => t > 0).Distinct().Order().ToArray();
         if (territories.Length == 0 && initialTerritory > 0) territories = [initialTerritory];
@@ -184,17 +217,16 @@ public sealed class KdyDraftCapture
 
     private static string Anchor(TimelineEvent e)
     {
-        if(e.RangeAnchorHint is "Source" or "Target") return e.RangeAnchorHint;
-        if (Ids.Valid(Ids.Parse(e.SourceId ?? "")) && e.SourceId == e.TargetId) return "Source";
-        if (e.EffectPosition is not { } effect) return "Unknown";
-        if (!float.IsFinite(effect.X) || !float.IsFinite(effect.Y) || !float.IsFinite(effect.Z)) return "Unknown";
-        if (e.Source?.Position is { } source && Vector3.Distance(source.Vector, effect.Vector) <= .5f) return "Source";
-        if (Ids.Valid(Ids.Parse(e.TargetId ?? "")) && e.TargetId != e.SourceId && e.Target?.Position is { } target &&
-            Vector3.Distance(target.Vector, effect.Vector) <= .5f) return "Target";
-        // Zero can be a real arena coordinate. It is accepted above when corroborated by an actor position;
-        // without corroboration it is ambiguous with the packet's common zero placeholder.
-        if (effect.Vector.LengthSquared() < .01f) return "Unknown";
-        return "EffectPosition";
+        var observed = RangeAnchor.Resolve(e);
+        return observed != "Unknown" ? observed : e.RangeAnchorHint is "Source" or "Target" ? e.RangeAnchorHint : "Unknown";
+    }
+
+    private void EndCast(int segment, string source, double now, string reason)
+    {
+        if (!casts.Remove((segment, source), out var cast) || cast.WindowIndex < 0) return;
+        var window = cast.Skill.Windows[cast.WindowIndex];
+        if (now < window.EndMs - 50) cast.Skill.Windows[cast.WindowIndex] = window with
+            { EndMs = Math.Max(window.StartMs, now), Cancelled = true, EndReason = reason };
     }
 }
 
@@ -230,6 +262,9 @@ public static class KdyDraftImport
             partial = root.TryGetProperty("detectedDataLoss", out var loss) && loss.GetBoolean();
         }
         var lineNumber = 0;
+        var timebase = new ReplayTimebase();
+        ClockStamp? playback = null;
+        var migratedClock = false;
         foreach (var line in File.ReadLines(events))
         {
             lineNumber++;
@@ -238,10 +273,21 @@ public static class KdyDraftImport
             {
                 var e = JsonSerializer.Deserialize<TimelineEvent>(line, JsonFormat.Compact)
                     ?? throw new JsonException("空事件");
+                if(e.Playback != null) playback=e.Playback;
+                if(e.EncounterMs == null)
+                {
+                    if(e.Type=="SegmentStart") timebase=new ReplayTimebase();
+                    var reading=timebase.Read((long)e.ElapsedMs,e.ReplayMs.HasValue,e.ReplayMs??0,
+                        playback?.Paused??false,playback?.Speed??1,playback?.RecordingTimestamp??0);
+                    e=e with { EncounterMs=reading.TimeMs };
+                    migratedClock=true;
+                }
                 if(privacy.Apply(e) is {} exported) capture.Observe(exported);
             }
             catch (JsonException ex) { throw new InvalidDataException($"记录第 {lineNumber} 行不是有效事件；请停止保存后重试。", ex); }
         }
+        if(migratedClock) capture.Observe(new() { Type="ImportTimebaseNote",
+            Note="旧记录的时序在导入内存中按观测时钟、回放倍速和可校准读数重建；未改写原文件，缺少暂停/倍速上下文的区段仍需核对。" });
         return capture.Snapshot(partial);
     }
 }

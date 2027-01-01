@@ -82,7 +82,7 @@ internal sealed unsafe class NativeCapture : IDisposable
                 SessionId = session, Stamp = stamp, Type = "StartCasting", Source = source,
                 Target = p.TargetEntityId, ActionId = p.ActionType == 1 ? p.SpellId : p.ActionId,
                 SpellId = p.SpellId, ActionType = p.ActionType,
-                CastSeconds = p.CastTime, SourceRotation = DecodeRotation(p.RotationInt),
+                CastSeconds = p.CastTime, OmenDelayRaw = p.OmenDelay, SourceRotation = DecodeRotation(p.RotationInt),
                 EffectPosition = Point.Decode(p.PositionInt[0], p.PositionInt[1], p.PositionInt[2]),
             });
         });

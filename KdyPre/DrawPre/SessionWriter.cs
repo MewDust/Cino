@@ -7,8 +7,8 @@ namespace DrawPre;
 
 public sealed record SessionReport
 {
-    public int SchemaVersion { get; init; } = 4;
-    public string PluginVersion { get; init; } = "0.1.0.8";
+    public int SchemaVersion { get; init; } = 5;
+    public string PluginVersion { get; init; } = "0.1.0.9";
     public string PlayerDataPolicy { get; init; } = "玩家侧不记录技能及独立实体/位置事件，只保留匿名点名、连线、状态/Buff；怪物技能目标列表、附带实体快照和原始参数中的玩家引用原样保留。";
     public string Label { get; init; } = "";
     public required ClockStamp Start { get; init; }
@@ -33,7 +33,8 @@ public sealed record SessionReport
         "NPC技能保留完整目标列表、逐目标原始效果和附带的玩家目标快照；非玩家实体快照及原始参数中的玩家ID/名称不做删除或替换。playerTargetCount仅是附加计数。",
         "技能形状与长宽是客户端 Action 表候选，未测量服务器判定边界。未知值为 null。",
         "扇形全角度可由gl_fan/er_gl_fan/bl_fan等标准Omen命名解析，angleBasis保留资源依据；未知或冲突角度不自动绘制。",
-        "ReplayMs 是回放时钟读数；Utc/ElapsedMs 为观测时钟，不宣称等于服务器快照时间。",
+        "ReplayMs在单位校准后才输出毫秒；Playback保留原始读数和倍率。EncounterMs为连续机制时钟，校准前按观测间隔、暂停及倍速推进；均不宣称等于服务器快照时间。",
+        "OmenDelayRaw是读条包原始字节，不把未经确认的单位或参考脚本固定时间写成实际预兆延迟。",
         "实体移动/状态/已有连线按框架采样；短于采样间隔的变化可能漏过。生成包独立记录。",
         "头标 Id 保留原始值，不按首个头标自动归一化。ActorControl 原始参数也保留。",
         "Source/Target 来自最近对象表快照；ActionEffect 来源位置可由原生回调即时快照覆盖。",

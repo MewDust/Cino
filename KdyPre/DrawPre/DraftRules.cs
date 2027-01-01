@@ -21,7 +21,6 @@ public sealed record DraftSkillRule
     public float RotationOffsetDegrees { get; init; }
     public Point? Offset { get; init; }
     public string? WaveGroup { get; init; }
-    public string Origin { get; init; } = "Manual";
     public uint[] SourceDataIds { get; init; } = [];
     public string Evidence { get; init; } = "";
 }
@@ -72,8 +71,8 @@ public static class DraftRules
         Radius = rule.Radius ?? shape.Radius, InnerRadius = rule.InnerRadius ?? shape.InnerRadius,
         AngleDegrees = rule.AngleDegrees ?? shape.AngleDegrees,
         AngleConflict = rule.AngleDegrees.HasValue ? false : shape.AngleConflict,
-        AngleBasis = rule.AngleDegrees.HasValue ? (rule.Origin == "ScriptCache" ? "本地脚本参考：" : "人工修订：") + rule.Evidence : shape.AngleBasis,
-        Basis = shape.Basis + (rule.Origin == "ScriptCache" ? "；本地脚本参考：" : "；人工修订：") + rule.Evidence,
+        AngleBasis = rule.AngleDegrees.HasValue ? "人工修订：" + rule.Evidence : shape.AngleBasis,
+        Basis = shape.Basis + "；人工修订：" + rule.Evidence,
         Note = UpdatedNote(rule, shape.Note),
     };
 
