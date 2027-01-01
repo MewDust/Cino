@@ -8,7 +8,7 @@ namespace DrawPre;
 public sealed record SessionReport
 {
     public int SchemaVersion { get; init; } = 5;
-    public string PluginVersion { get; init; } = "0.1.0.20";
+    public string PluginVersion { get; init; } = "0.1.0.21";
     public string PlayerDataPolicy { get; init; } = "玩家侧不记录技能及独立实体/位置事件，只保留匿名点名、连线、状态/Buff；怪物技能目标列表、附带实体快照和原始参数中的玩家引用原样保留。";
     public string Label { get; init; } = "";
     public required ClockStamp Start { get; init; }
@@ -30,6 +30,7 @@ public sealed record SessionReport
     public EnvironmentRangeLayout[] EnvironmentRanges { get; init; } = [];
     public AppearanceRange[] AppearanceRanges { get; init; } = [];
     public RotationSequence[] RotationSequences { get; init; } = [];
+    public CastFacingRelation[] CastFacingRelations { get; init; } = [];
     public string[] Notes { get; init; } =
     [
         "技能记录已排除玩家及其所有物释放的技能、Action表标记的玩家技能和普通攻击；过滤同时作用于时间线及技能汇总。",
@@ -55,22 +56,29 @@ public sealed class SessionWriter
     private readonly Channel<TimelineEvent> channel;
     private readonly Task worker;
     private long dropped;
+    private readonly IDisposable retentionLease;
     public string DirectoryPath { get; }
     public long Dropped => Interlocked.Read(ref dropped);
     public Exception? Error { get; private set; }
 
     public SessionWriter(string root, string label)
     {
-        var safe = string.Concat(label.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
-        if (safe.Length > 48) safe = safe[..48];
-        DirectoryPath = Path.Combine(root, $"{DateTime.Now:yyyyMMdd-HHmmss-fff}_{safe}_{Guid.NewGuid():N}");
+        var safe=ExportNames.Safe(label);
+        var stem=$"{safe}_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}";
+        DirectoryPath=Path.Combine(root,stem);
+        for(var n=2;Directory.Exists(DirectoryPath);n++)DirectoryPath=Path.Combine(root,stem+$"（{n}）");
+        retentionLease=RecordingRetention.Protect(DirectoryPath);
+        try
+        {
         Directory.CreateDirectory(DirectoryPath);
         // Verify that the destination is writable before reporting a recording as started.
         File.WriteAllText(Path.Combine(DirectoryPath, "recording.json"),
-            "{\"state\":\"recording\",\"note\":\"session.json is written after successful finalization\"}");
+            "{\"producer\":\"DrawPre\",\"state\":\"recording\",\"note\":\"session.json is written after successful finalization\"}");
         channel = Channel.CreateBounded<TimelineEvent>(new BoundedChannelOptions(32768)
         { SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.Wait });
         worker = Task.Run(WriteEvents);
+        }
+        catch{retentionLease.Dispose();throw;}
     }
 
     public bool Write(TimelineEvent observation)
@@ -121,10 +129,11 @@ public sealed class SessionWriter
                         JsonSerializer.Serialize(en.Data,JsonFormat.Compact),en.FirstElapsedMs,en.LastElapsedMs);
                 // Keep a conspicuous status file even for data-loss or partial-hook recordings.
                 await File.WriteAllTextAsync(Path.Combine(DirectoryPath, "recording.json"),
-                    JsonSerializer.Serialize(new { state = "finished", detectedDataLoss = report.DetectedDataLoss,
+                    JsonSerializer.Serialize(new { producer="DrawPre",state = "finished", detectedDataLoss = report.DetectedDataLoss,
                         report.CaptureDropped, report.WriterDropped, report.ObservationFailures }, JsonFormat.Pretty)).ConfigureAwait(false);
             }
             catch (Exception ex) { Error = ex; throw; }
+            finally{retentionLease.Dispose();}
         }
     }
 

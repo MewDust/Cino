@@ -117,7 +117,7 @@ internal sealed class WebUiController(Recorder recorder,Func<Dictionary<string,s
             _ => null,
         };
         return new { version=typeof(WebUiController).Assembly.GetName().Version?.ToString()??"",status=status(),draftStatus=draftStatus(),
-            isRecording=recorder.IsRecording,lastDirectory=recorder.LastDirectory,
+            isRecording=recorder.IsRecording,lastDirectory=recorder.LastDirectory,defaultTitle=recorder.SuggestedTitle(now),sessionLabel=recorder.Label,
             canClear=recorder.IsRecording||recorder.EventCount>0||recorder.LastDirectory.Length>0,
             playback=new {inReplay=now?.InReplay??false,replayMs=now?.ReplayMs,paused=now?.Paused??false,speed=now?.Speed??1,title=now?.ReplayTitle??""},
             counts=new {events=recorder.EventCount,skills=recorder.Skills.Count,entities=recorder.EntityCount,live=recorder.LiveEntityCount,

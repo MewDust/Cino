@@ -34,7 +34,7 @@ public static partial class KdyDraftGenerator
     }
     private static void AppendRotationMethods(StringBuilder b)=>b.AppendLine("""
 
-    private void ResetRotationStateLocked() { _rotationRuns.Clear(); _rotationMarkers.Clear(); }
+    private void ResetRotationStateLocked() { _rotationRuns.Clear(); _rotationMarkers.Clear(); _castFacings.Clear(); }
     private static float RotationDelta(float a) => (float)Math.IEEERemainder(a,Math.PI*2);
     private void ClearRotationLocked(ulong source,ScriptAccessory accessory)
     {
@@ -71,6 +71,7 @@ public static partial class KdyDraftGenerator
                 if(ev.ActionId==spec.Seed && SourceTypeKey(ev,accessory)==spec.Data.ToString(CultureInfo.InvariantCulture) && float.IsFinite(ev.SourceRotation))
                 {
                     var duration=ReadDurationMs(ev,spec.Duration);if(duration<=0)return;
+                    RegisterCastFacing(ev,accessory,now,duration);
                     _rotationRuns[ev.SourceId]=new() {Spec=spec,SeedRotation=ev.SourceRotation,Started=now,LastHit=now,Until=now+duration+1000};
                     break;
                 }
@@ -91,6 +92,7 @@ public static partial class KdyDraftGenerator
                 var marker=false;
                 foreach(var m in _rotationMarkers.Values)
                     if(m.Id==spec.Marker&&m.Data==spec.MarkerData&&Math.Abs(m.At-run.Started)<=300&&now-m.At>=0&&now-m.At<=10000&&Vector3.Distance(origin,m.Position)<=.75f)marker=true;
+                run.SeedRotation=ResolveCastFacing(ev.SourceId,run.SeedRotation);
                 run.Offset=RotationDelta(run.SeedRotation-ev.SourceRotation);
                 if(!marker||!float.IsFinite(run.Offset)||Math.Abs(RotationDelta(run.Offset-spec.HeaderOffset))>.05f)
                 {ClearRotationLocked(ev.SourceId,accessory);return;}

@@ -42,6 +42,8 @@ internal sealed class Recorder
     public string LastDirectory { get; private set; } = "";
     public long EventCount => sequence;
     public long SkillRevision { get; private set; }
+    public string SuggestedTitle(ClockStamp? stamp)=>catalog.DutyName(stamp?.ContentFinderId??0,territoryId());
+    public string Label=>label;
     public long Dropped => ingress.Dropped - droppedStart + (writer?.Dropped ?? 0);
     public long ProcessingFailures => processingFailures;
     public string? DiskError => writer?.Error?.Message;
@@ -92,6 +94,7 @@ internal sealed class Recorder
     public void Start(string root, string sessionLabel, ClockStamp stamp, long nativeFailures)
     {
         if (IsRecording) return;
+        if(ExportNames.IsDefault(sessionLabel))sessionLabel=SuggestedTitle(stamp);
         privacy.Reset();
         RememberObjects();
         sessionLabel = privacy.ScrubText(sessionLabel);
@@ -173,6 +176,7 @@ internal sealed class Recorder
             EObjs = draftReport.EObjs, Statuses = draftReport.Statuses, Environments = draftReport.Environments,
             Helpers = draftReport.Helpers, EnvironmentRanges=draftReport.EnvironmentRanges, AppearanceRanges=draftReport.AppearanceRanges,
             RotationSequences=draftReport.RotationSequences,
+            CastFacingRelations=draftReport.CastFacingRelations,
         };
         Saves.Add((writer.DirectoryPath, writer.Complete(report)));
         writer = null;
@@ -233,6 +237,7 @@ internal sealed class Recorder
             {
                 Type = r.Type, SourceId = sid, TargetId = tid, Source = source, Target = Resolve(tid),
                 Action = info, SpellId = r.SpellId, CastSeconds = r.CastSeconds, OmenDelayRaw = r.OmenDelayRaw,
+                PacketSourceRotation=r.SourceRotation,SourceObjectRotation=r.SourceEntity?.Rotation,
                 GlobalSequence = r.GlobalSequence, EffectPosition = r.EffectPosition,
                 PositionBasis = r.Type == "StartCasting" ? "读条包压缩坐标，可能为占位值" : "原生技能效果回调目标位置，可能为占位值",
                 Targets = r.Targets,

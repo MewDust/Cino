@@ -236,6 +236,10 @@ window.addEventListener('beforeunload',()=>{stopped=true;clearButtonBursts();cle
 
 function renderSnapshot(data) {
   const c=data.counts??{},p=data.playback??{};
+  const label=$('session-label'),suggested=data.defaultTitle??'';
+  if(suggested&&!data.isRecording&&(!label.value.trim()||label.value==='ARR'||label.value===label.dataset.defaultTitle))label.value=suggested;
+  label.dataset.defaultTitle=suggested;
+  $('draft-name').placeholder=data.sessionLabel||suggested||'自动使用副本名称';
   setText('version',`DrawPre ${data.version??''}`);
   setText('footer-status',data.status??'已连接');
   setClass('footer-dot','recording',data.isRecording);

@@ -56,6 +56,7 @@ public sealed record DraftSession(string Label, uint[] Territories, DraftSkill[]
     public AppearanceRange[] AppearanceRanges { get; init; } = [];
     public HelperRoleSummary[] Helpers { get; init; } = [];
     public RotationSequence[] RotationSequences { get; init; } = [];
+    public CastFacingRelation[] CastFacingRelations { get; init; } = [];
 }
 
 // Bounded evidence per skill is kept for the entire session, independently of the recent-event UI.
@@ -86,6 +87,7 @@ public sealed class KdyDraftCapture
     private readonly MechanicCapture mechanics = new();
     private readonly RangeAssociationCapture associations = new();
     private readonly RotationSequenceCapture rotations = new();
+    private readonly CastFacingCapture facings = new();
     public int SkillCount => skills.Count;
     public int EObjCount => eobjs.TypeCount;
     public int MechanicCount => mechanics.Count;
@@ -99,6 +101,7 @@ public sealed class KdyDraftCapture
         mechanics.Reset();
         associations.Reset();
         rotations.Reset();
+        facings.Reset();
     }
 
     public EObjRangeEvidence[] Observe(TimelineEvent e)
@@ -109,6 +112,7 @@ public sealed class KdyDraftCapture
         eobjs.ObserveEntity(e);
         mechanics.Observe(e);
         associations.Signal(e);
+        facings.ObserveObject(e);
         if (e.Type == "SessionStart" && !string.IsNullOrWhiteSpace(e.Note)) label = e.Note;
         foreach (var entity in new[] { e.Entity, e.Source, e.Target })
         {
@@ -143,6 +147,7 @@ public sealed class KdyDraftCapture
         if (e.SourceIsPlayer || action.IsPlayerAction || action.IsAutoAttack || IsNormalAttack(action) || IsPlayerOwned(e.SourceId, e.Source)) return [];
         associations.Cast(e);
         rotations.Observe(e);
+        facings.ObserveCast(e);
         if (!skills.TryGetValue(action.Id, out var skill)) skills[action.Id] = skill = new(action);
         if (action.Found) skill.Action = action;
         if (e.TerritoryId > 0) skill.Territories.Add(e.TerritoryId);
@@ -201,12 +206,13 @@ public sealed class KdyDraftCapture
         if (mechanics.Truncated) notes.Add("机制汇总达到上限；完整事件仍以events.jsonl为准。");
         if (associations.Truncated) notes.Add("出现/环境与范围关联样本达到上限，提前范围仅基于已保留样本。");
         if (rotations.Truncated) notes.Add("连续旋转关联样本达到上限，旋转候选仅基于已保留样本。");
+        if (facings.Truncated) notes.Add("读条朝向关联样本达到上限，朝向修正仅基于已保留样本。");
         var entities=npcTypes.Values.Where(n => !IsPlayerOwned(n.EntityId,n)).OrderBy(n => n.DataId).ToArray();
         var environmentRanges=associations.Environments(); var appearanceRanges=associations.Appearances();
         return new(label, territories, rows, markers.Order().ToArray(), tethers.Order().ToArray(),
             entities, partial, notes.ToArray())
         { EObjs = eobjs.Snapshot(), Statuses = mechanics.Statuses(), Environments = mechanics.Environments(),
-            EnvironmentRanges=environmentRanges,AppearanceRanges=appearanceRanges,RotationSequences=rotations.Snapshot(),
+            EnvironmentRanges=environmentRanges,AppearanceRanges=appearanceRanges,RotationSequences=rotations.Snapshot(),CastFacingRelations=facings.Snapshot(),
             Helpers=HelperRoles.Build(entities,rows,environmentRanges,appearanceRanges) };
     }
 

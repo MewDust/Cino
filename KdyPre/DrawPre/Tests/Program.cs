@@ -7,12 +7,13 @@ using DrawPre;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using FFXIVClientStructs.FFXIV.Client.Game.Network;
 
-if (args.Contains("--timing-only")) { TimingChecks.Run(); RangeChecks.Run(); RotationChecks.Run(); return; }
-if (args.Contains("--ui-only")) { UiChecks.Run(); WarmUiChecks.Run(); return; }
-if (args is ["--inspect-recording",var recording,var destination])
+if (args.Contains("--timing-only")) { TimingChecks.Run(); RangeChecks.Run(); RotationChecks.Run(); FacingChecks.Run(); return; }
+if (args.Contains("--ui-only")) { UiChecks.Run(); WarmUiChecks.Run(); StorageChecks.Run(); return; }
+if (args.Length is 3 or 4 && args[0]=="--inspect-recording")
 {
-    var session=KdyDraftImport.Load(recording);
-    var result=KdyDraftGenerator.Export(session,new(){ScriptName="炼净之狱2 · DrawPre范围与时序修复草稿"},destination);
+    var session=KdyDraftImport.Load(args[1]);
+    if(args.Length==4)session=session with {Label=args[3]};
+    var result=KdyDraftGenerator.Export(session,new(),args[2]);
     Console.WriteLine($"Environment layouts: {session.EnvironmentRanges.Length}; rotation chains: {session.RotationSequences.Length}; output: {result.ScriptPath}");
     return;
 }

@@ -12,6 +12,7 @@ internal sealed class ActionCatalog : IActionCatalog
     private readonly ExcelSheet<Status> statuses;
     private readonly ExcelSheet<BNpcName> npcNames;
     private readonly Dictionary<(byte, uint), ActionInfo> cache = [];
+    private readonly Dictionary<uint,string> duties=[],territoryNames=[];
     public string Language { get; }
 
     public ActionCatalog(IDataManager data)
@@ -30,7 +31,19 @@ internal sealed class ActionCatalog : IActionCatalog
         }
         statuses = data.GetExcelSheet<Status>();
         npcNames = data.GetExcelSheet<BNpcName>();
+        ExcelSheet<ContentFinderCondition> dutyRows;
+        ExcelSheet<TerritoryType> territoryRows;
+        try{dutyRows=data.GetExcelSheet<ContentFinderCondition>(ClientLanguage.ChineseSimplified);territoryRows=data.GetExcelSheet<TerritoryType>(ClientLanguage.ChineseSimplified);}
+        catch{dutyRows=data.GetExcelSheet<ContentFinderCondition>();territoryRows=data.GetExcelSheet<TerritoryType>();}
+        foreach(var row in dutyRows)if(!string.IsNullOrWhiteSpace(row.Name.ToString()))duties[row.RowId]=row.Name.ToString();
+        foreach(var row in territoryRows)
+        {
+            var name=duties.GetValueOrDefault(row.ContentFinderCondition.RowId)??row.PlaceName.ValueNullable?.Name.ToString();
+            if(!string.IsNullOrWhiteSpace(name))territoryNames[row.RowId]=name;
+        }
     }
+
+    public string DutyName(uint contentFinderId,uint territoryId)=>duties.GetValueOrDefault(contentFinderId)??territoryNames.GetValueOrDefault(territoryId)??"未识别副本";
 
     public ActionInfo Get(byte type, uint id, float? hitbox = null)
     {

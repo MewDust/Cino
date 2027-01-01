@@ -26,6 +26,7 @@ internal sealed class EmptyObjects : IObjectTable
 
 internal sealed class TestCatalog : IActionCatalog
 {
+    public string DutyName(uint contentFinderId,uint territoryId)=>"测试副本";
     public ActionInfo Get(byte type, uint id, float? hitbox = null) => new()
     {
         Id = id, ActionType = type, NameZh = type == 1 ? "测试技能" : "非技能", Found = type == 1,

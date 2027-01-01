@@ -11,7 +11,7 @@ internal sealed class MainWindow(Recorder recorder, NativeCapture native, Config
     Func<string> draftStatus, Action draftFolder, Action clear) : IPluginUi
 {
     private bool open = true;
-    private string label = "ARR";
+    private string label = "";
     private string note = "";
     private string search = "";
     private string selected = "";

@@ -128,6 +128,8 @@ public sealed record RawObservation
 
 public sealed record TimelineEvent
 {
+    public float? PacketSourceRotation { get; init; }
+    public float? SourceObjectRotation { get; init; }
     public long Sequence { get; init; }
     public int Segment { get; init; }
     public double ElapsedMs { get; init; }

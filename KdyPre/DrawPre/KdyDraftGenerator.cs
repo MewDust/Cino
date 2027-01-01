@@ -58,7 +58,7 @@ public static partial class KdyDraftGenerator
         foreach (var unused in options.SkillRules.Where(r => selected.All(s => s.Action.Id != r.ActionId)))
             notes.Add($"范围修订技能ID {unused.ActionId} 不在当前技能筛选结果中，不会新增未记录的技能入口。");
         if (territories.Length == 0) notes.Add("区域ID未知，脚本暂限定 territorys:[0]；使用前填写真实区域ID。");
-        var title = string.IsNullOrWhiteSpace(options.ScriptName) ? session.Label + " KDY绘制草稿" : options.ScriptName.Trim();
+        var title = string.IsNullOrWhiteSpace(options.ScriptName) ? session.Label : options.ScriptName.Trim();
         var author = string.IsNullOrWhiteSpace(options.Author) ? "DrawPre" : options.Author.Trim();
         var b = new StringBuilder();
         void L(string line = "") => b.AppendLine(line);
@@ -84,6 +84,7 @@ public static partial class KdyDraftGenerator
         AppendRuntimeFields(b,session,options);
         AppendPreviewFields(b,session,options);
         AppendRotationFields(b,session,options);
+        AppendFacingFields(b,session,options);
         L("    public void Init(ScriptAccessory accessory)"); L("    {"); L("        lock (_gate)"); L("        {");
         L("            _accessory = accessory;"); L("            _disposed = false;"); L("            _serial = 0;");
         L("            _active.Clear();"); L("            accessory.Method.RemoveDraw(\"^\" + Prefix + \".*\");");
@@ -122,6 +123,7 @@ public static partial class KdyDraftGenerator
                 L($"    public void Cast_{a.Id}(Event ev, ScriptAccessory accessory)"); L("    {");
                 if (plan.HasDrawing)
                 {
+                    var correctedFacing=plan.FacingMode=="Cast"&&FacingRelations(session,options).Any(r=>r.ActionId==a.Id);
                     L($"        // 推定锚点：{AnchorName(plan.Anchor)}；不写死本次录像坐标或角色实体ID。");
                     L($"        // 本场读条秒数：{string.Join(", ", s.CastSeconds.Select(Number))}；读条结束即销毁，不延长到伤害包到达。");
                     L($"        // 波次候选组：{waveGroups[a.Id]}；同组只显示当前波，具体机制分组可继续编辑。");
@@ -137,6 +139,7 @@ public static partial class KdyDraftGenerator
                     if ((plan.DrawType is "Rect" or "Fan" || plan.Offset != null) && plan.FacingMode == "Cast") L("            if (!float.IsFinite(ev.SourceRotation)) return;");
                     L($"            var duration = ReadDurationMs(ev, {plan.FallbackDurationMs});");
                     L("            if (duration <= 0) return;");
+                    if(correctedFacing)L("            RegisterCastFacing(ev, accessory, now, duration);");
                     L("            var dp = accessory.Data.GetDefaultDrawProperties();");
                     L($"            dp.Name = BeginDrawLocked(ev.SourceId, Action_{a.Id}, accessory);");
                     if (plan.SnapshotPosition && plan.Anchor is "Source" or "Target")
@@ -178,8 +181,9 @@ public static partial class KdyDraftGenerator
                     L($"            QueueAoeLocked(ev.SourceId, Action_{a.Id}, {groupCode}, now, duration, remaining =>");
                     L("            {");
                     L("                dp.DestoryAt = int.MaxValue; // 队列仍按本次读条截止时间销毁，后一波不重置持续时间。");
+                    if(correctedFacing)L("                dp.Rotation = ResolveCastFacing(ev.SourceId, ev.SourceRotation);");
                     L($"                accessory.Method.SendDraw(DrawModeEnum.Default, DrawTypeEnum.{plan.DrawType}, dp);");
-                    L("            });");
+                    L(correctedFacing?"            }, () => ResolveCastFacing(ev.SourceId, ev.SourceRotation));":"            });");
                     L("        }");
                 }
                 else foreach (var missing in plan.Missing) L("        // TODO：" + Comment(missing));
@@ -223,6 +227,7 @@ public static partial class KdyDraftGenerator
         AppendRuntimeMethods(b,session,options);
         AppendPreviewMethods(b);
         AppendRotationMethods(b);
+        AppendFacingMethods(b);
         L();
         L("    private string BeginDrawLocked(ulong source, uint action, ScriptAccessory accessory)");
         L("    {"); L("        var key = (source, action);");
@@ -256,19 +261,21 @@ public static partial class KdyDraftGenerator
         L("            ResetPreviewStateLocked();");
         L("            _accessory?.Method.RemoveDraw(\"^\" + Prefix + \".*\");");
         L("        }"); L("    }"); L("}");
-        return new(b.ToString(), className + ".cs", plans, notes.ToArray());
+        return new(b.ToString(), ExportNames.Safe(title) + ".cs", plans, notes.ToArray());
     }
 
     public static DraftExportResult Export(DraftSession session, DraftOptions options, string recordDirectory)
     {
+        using var retentionLease=RecordingRetention.Protect(recordDirectory);
         options=DraftRules.Load(options);
         var rotations=RotationPlans(session,options).Select(r=>r.Sequence).ToArray();
         var sequenceIds=rotations.Select(r=>r.FollowActionId).ToHashSet();
         var code = Generate(session, options);
         var folder = Path.Combine(Path.GetFullPath(recordDirectory), "KdyDrafts");
         Directory.CreateDirectory(folder);
-        var path = Path.Combine(folder, code.FileName);
-        File.WriteAllText(path, code.Source, new UTF8Encoding(true));
+        string path;
+        using(var stream=ExportNames.CreateScript(folder,Path.GetFileNameWithoutExtension(code.FileName),out path))
+        using(var text=new StreamWriter(stream,new UTF8Encoding(true)))text.Write(code.Source);
         var details = Path.ChangeExtension(path, ".json");
         File.WriteAllText(details, JsonSerializer.Serialize(new
         {
@@ -286,7 +293,7 @@ public static partial class KdyDraftGenerator
                 p.ExcludedAsRaidwide, lifetime = sequenceIds.Contains(p.Evidence.Action.Id)?"前一轮结算后只显示下一轮；按机制时钟和实际结算清理":"读条结束", waves = p.Evidence.Windows, omenDelaysRaw = p.Evidence.OmenDelaysRaw,
                 observedEndToEffectMs = p.Evidence.EffectExtraMs }),
             eobjs = session.EObjs, statuses = session.Statuses, environments = session.Environments,
-            appearanceRanges=session.AppearanceRanges, environmentRanges=session.EnvironmentRanges, rotationSequences=rotations, helpers=session.Helpers,
+            appearanceRanges=session.AppearanceRanges, environmentRanges=session.EnvironmentRanges, rotationSequences=rotations, castFacingRelations=FacingRelations(session,options), helpers=session.Helpers,
             options.RaidwideRadiusThreshold, options.RaidwideSkillFilter,
         }, JsonFormat.Pretty), new UTF8Encoding(false));
         var rulesPath = Path.Combine(folder, Path.GetFileNameWithoutExtension(code.FileName) + ".rules.json");

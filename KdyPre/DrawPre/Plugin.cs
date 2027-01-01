@@ -16,6 +16,10 @@ public sealed class Plugin : IDalamudPlugin
     private readonly NativeCapture native;
     private readonly Recorder recorder;
     private readonly IPluginUi window;
+    private readonly ActionCatalog catalog;
+    private Task? cleanupTask;
+    private readonly CancellationTokenSource cleanupCancel=new();
+    private long nextCleanup;
     private ClockStamp? lastStamp;
     private bool replayLatch;
     private bool disposed;
@@ -35,7 +39,7 @@ public sealed class Plugin : IDalamudPlugin
         pi = pluginInterface; commands = commandManager; this.framework = framework; this.log = log;
         config = pi.GetPluginConfig() as Configuration ?? new();
         config.PositionIntervalMs = Math.Clamp(config.PositionIntervalMs, 100, 5000);
-        var catalog = new ActionCatalog(data);
+        catalog = new ActionCatalog(data);
         recorder = new(objects, () => client.TerritoryType, catalog, ingress, config);
         native = new(interop, ingress, log);
         var fallback = new MainWindow(recorder, native, config, () => status, () => lastStamp, Start, Stop, Mark, OpenFolder, SaveConfig,
@@ -125,7 +129,15 @@ public sealed class Plugin : IDalamudPlugin
             if (string.IsNullOrWhiteSpace(output)) throw new InvalidOperationException("请先记录数据，或选择已有记录目录。");
             draftTaskReported = false;
             draftStatus = "正在生成 KDY 草稿";
-            draftTask = Task.Run(() => KdyDraftGenerator.Export(snapshot ?? KdyDraftImport.Load(input), options, output));
+            var lease=RecordingRetention.Protect(output);
+            draftTask = Task.Run(() => {
+                using(lease)
+                {
+                    var session=snapshot??KdyDraftImport.Load(input);
+                    if(ExportNames.IsDefault(session.Label))session=session with {Label=catalog.DutyName(0,session.Territories.Length==1?session.Territories[0]:0)};
+                    return KdyDraftGenerator.Export(session,options,output);
+                }
+            });
         }
         catch (Exception ex) { draftStatus = "无法生成：" + ex.Message; }
     }
@@ -155,6 +167,16 @@ public sealed class Plugin : IDalamudPlugin
     private void Update(IFramework _)
     {
         if (disposed) return;
+        if(Environment.TickCount64>=nextCleanup&&cleanupTask is not {IsCompleted:false})
+        {
+            nextCleanup=Environment.TickCount64+3600000;
+            try
+            {
+                var root=ExportRoot;
+                cleanupTask=Task.Run(()=>{try{var count=RecordingRetention.Cleanup(root,DateTime.UtcNow,cleanupCancel.Token);if(count>0)log.Information($"DrawPre 已清理 {count} 个超过7天的记录目录");}catch(OperationCanceledException){}catch(Exception ex){log.Warning(ex,"DrawPre retention cleanup failed");}});
+            }
+            catch(Exception ex){log.Warning(ex,"DrawPre retention root unavailable");}
+        }
         try
         {
             var stamp = ReplayClock.Read(true);
@@ -214,6 +236,7 @@ public sealed class Plugin : IDalamudPlugin
     public void Dispose()
     {
         disposed = true;
+        cleanupCancel.Cancel();
         framework.Update -= Update;
         pi.UiBuilder.Draw -= window.Draw;
         pi.UiBuilder.OpenMainUi -= window.Open;
@@ -223,7 +246,8 @@ public sealed class Plugin : IDalamudPlugin
         // Disable callbacks before draining the final recording and saving it.
         native.Dispose();
         if (recorder.IsRecording) Finish("插件卸载", lastStamp ?? ReplayClock.Read());
-        try { Task.WhenAll(recorder.Saves.Select(s => s.Task).Concat(draftTask == null ? [] : new Task[] { draftTask })).GetAwaiter().GetResult(); }
+        try { Task.WhenAll(recorder.Saves.Select(s => s.Task).Concat(draftTask == null ? [] : new Task[] { draftTask }).Concat(cleanupTask==null?[]:new[]{cleanupTask})).GetAwaiter().GetResult(); }
         catch (Exception ex) { log.Error(ex, "DrawPre final save failed"); }
+        cleanupCancel.Dispose();
     }
 }
