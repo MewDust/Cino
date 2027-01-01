@@ -26,8 +26,8 @@
     "Author": "MewDust",
     "Name": "DrawPre",
     "InternalName": "DrawPre",
-    "AssemblyVersion": "0.1.2.2",
-    "Description": "通用学习步进地火路径及实际格数，提前显示后按判定逐格销毁；记录地图/天气，同地图天气变化才分P，全程无变化则不分P；保留普通分波、中文命名与7天后台清理。",
+    "AssemblyVersion": "0.1.2.3",
+    "Description": "支持扩张AOE从起手显示有依据的最终最大危险包络，helper可独立延迟预警并允许危险窗口重叠；保持步进地火逐格绘制、天气分P、普通生命周期清理与中文命名。",
     "Punchline": "ARR 绘制开发数据记录器",
     "ApplicableVersion": "any",
     "DalamudApiLevel": 15,
@@ -43,9 +43,9 @@
     "IsHide": false,
     "IsTestingExclusive": false,
     "RepoUrl": "https://github.com/MewDust/Cino/tree/main/KdyPre",
-    "DownloadLinkInstall": "https://raw.githubusercontent.com/MewDust/Cino/08194bedbca49cc6f797e090ff1989948e885f7c/KdyPre/DrawPre-0.1.2.2.zip",
-    "DownloadLinkTesting": "https://raw.githubusercontent.com/MewDust/Cino/08194bedbca49cc6f797e090ff1989948e885f7c/KdyPre/DrawPre-0.1.2.2.zip",
-    "DownloadLinkUpdate": "https://raw.githubusercontent.com/MewDust/Cino/08194bedbca49cc6f797e090ff1989948e885f7c/KdyPre/DrawPre-0.1.2.2.zip",
-    "LastUpdate": "1798813523"
+    "DownloadLinkInstall": "https://raw.githubusercontent.com/MewDust/Cino/27e4f7e9e2b613aab82c79a4705a51cdfd7202b4/KdyPre/DrawPre-0.1.2.3.zip",
+    "DownloadLinkTesting": "https://raw.githubusercontent.com/MewDust/Cino/27e4f7e9e2b613aab82c79a4705a51cdfd7202b4/KdyPre/DrawPre-0.1.2.3.zip",
+    "DownloadLinkUpdate": "https://raw.githubusercontent.com/MewDust/Cino/27e4f7e9e2b613aab82c79a4705a51cdfd7202b4/KdyPre/DrawPre-0.1.2.3.zip",
+    "LastUpdate": "1798830390"
   }
 ]
