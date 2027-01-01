@@ -1,5 +1,28 @@
 [
   {
+    "Author": "Cino",
+    "Name": "海豹助手",
+    "InternalName": "AutoTreasureHunt",
+    "AssemblyVersion": "1.0.8.5",
+    "TestingAssemblyVersion": null,
+    "Description": "自动处理藏宝图、补图、传送、寻路流程，并支持金蝶孤树无援自动挑战。",
+    "Punchline": "处理一些琐事",
+    "ApplicableVersion": "any",
+    "Tags": [
+      "挖宝",
+      "自动"
+    ],
+    "DalamudApiLevel": 15,
+    "IsHide": false,
+    "IsTestingExclusive": false,
+    "RepoUrl": "https://github.com/MewDust/Cino/tree/main/DigPlugins",
+    "IconUrl": "https://raw.githubusercontent.com/MewDust/Cino/4d8ffe9873ad67d95f564ba4a4b2bf653ead7621/DigPlugins/icon-v1.png",
+    "DownloadLinkInstall": "https://raw.githubusercontent.com/MewDust/Cino/4d8ffe9873ad67d95f564ba4a4b2bf653ead7621/DigPlugins/AutoTreasureHunt-1.0.8.5.zip",
+    "DownloadLinkTesting": "https://raw.githubusercontent.com/MewDust/Cino/4d8ffe9873ad67d95f564ba4a4b2bf653ead7621/DigPlugins/AutoTreasureHunt-1.0.8.5.zip",
+    "DownloadLinkUpdate": "https://raw.githubusercontent.com/MewDust/Cino/4d8ffe9873ad67d95f564ba4a4b2bf653ead7621/DigPlugins/AutoTreasureHunt-1.0.8.5.zip",
+    "LastUpdate": "1795922776"
+  },
+  {
     "Author": "MewDust",
     "Name": "DrawPre",
     "InternalName": "DrawPre",

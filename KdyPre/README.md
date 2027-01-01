@@ -6,13 +6,13 @@ DrawPre 是用于 KDY 绘制开发的 ARR 数据记录插件，支持卫月 API 
 
 ## 安装
 
-在卫月的自定义插件仓库中添加：
+在卫月的自定义插件仓库中添加统一地址：
 
 ```text
-https://raw.githubusercontent.com/MewDust/Cino/main/KdyPre/pluginmaster.json
+https://raw.githubusercontent.com/MewDust/Cino/main/pluginmaster.json
 ```
 
-保存并刷新插件列表，搜索 **DrawPre** 后安装。输入 `/drawpre` 打开界面。
+保存并刷新插件列表，搜索 **DrawPre** 后安装。输入 `/drawpre` 打开界面。该地址也提供同仓库的[海豹助手](../DigPlugins/)。
 
 也可以[下载完整插件包](./DrawPre-0.1.0.6.zip)，解压后通过卫月开发插件设置加载 `DrawPre.dll`，保留同目录的 JSON 等文件。
 
@@ -30,7 +30,7 @@ https://raw.githubusercontent.com/MewDust/Cino/main/KdyPre/pluginmaster.json
 
 - [DrawPre/](./DrawPre/)：插件源码、项目、测试源码及构建脚本。
 - [DrawPre-0.1.0.6.zip](./DrawPre-0.1.0.6.zip)：编译完成的安装包，包含 DLL、插件清单、依赖清单、PDB 和说明。
-- [pluginmaster.json](./pluginmaster.json)：本目录独立的卫月仓库清单，安装与更新地址固定到对应安装包的 Git 提交。
+- [pluginmaster.json](./pluginmaster.json)：统一清单的兼容入口，与仓库根目录清单一致，包含两个插件；安装与更新地址固定到对应安装包的 Git 提交。
 
 安装 .NET 10 SDK 和国服卫月开发文件后，在 `DrawPre` 目录运行：
 
@@ -40,4 +40,4 @@ https://raw.githubusercontent.com/MewDust/Cino/main/KdyPre/pluginmaster.json
 
 输出 DLL 位于 `DrawPre/bin/Release/DrawPre.dll`，安装包位于 `DrawPre/dist/`。构建脚本只编译和打包，不运行测试或读取录像。
 
-本目录与仓库根目录的 `DigPlugins/` 同级，使用独立项目和插件仓库入口。
+本目录与仓库根目录的 `DigPlugins/` 同级，项目、源码及安装包分别管理，卫月内使用同一个仓库地址。原先的 `KdyPre/pluginmaster.json` 地址继续可用，也会显示两个插件。

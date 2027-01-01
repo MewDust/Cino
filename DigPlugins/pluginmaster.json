@@ -15,11 +15,37 @@
     "DalamudApiLevel": 15,
     "IsHide": false,
     "IsTestingExclusive": false,
-    "RepoUrl": "https://github.com/Lulimmm/Cino",
-    "IconUrl": "https://raw.githubusercontent.com/Lulimmm/Cino/refs/heads/main/DigPlugins/icon-v1.png",
-    "DownloadLinkInstall": "https://raw.githubusercontent.com/Lulimmm/Cino/refs/heads/main/DigPlugins/AutoTreasureHunt-1.0.8.5.zip",
-    "DownloadLinkTesting": "https://raw.githubusercontent.com/Lulimmm/Cino/refs/heads/main/DigPlugins/AutoTreasureHunt-1.0.8.5.zip",
-    "DownloadLinkUpdate": "https://raw.githubusercontent.com/Lulimmm/Cino/refs/heads/main/DigPlugins/AutoTreasureHunt-1.0.8.5.zip",
+    "RepoUrl": "https://github.com/MewDust/Cino/tree/main/DigPlugins",
+    "IconUrl": "https://raw.githubusercontent.com/MewDust/Cino/4d8ffe9873ad67d95f564ba4a4b2bf653ead7621/DigPlugins/icon-v1.png",
+    "DownloadLinkInstall": "https://raw.githubusercontent.com/MewDust/Cino/4d8ffe9873ad67d95f564ba4a4b2bf653ead7621/DigPlugins/AutoTreasureHunt-1.0.8.5.zip",
+    "DownloadLinkTesting": "https://raw.githubusercontent.com/MewDust/Cino/4d8ffe9873ad67d95f564ba4a4b2bf653ead7621/DigPlugins/AutoTreasureHunt-1.0.8.5.zip",
+    "DownloadLinkUpdate": "https://raw.githubusercontent.com/MewDust/Cino/4d8ffe9873ad67d95f564ba4a4b2bf653ead7621/DigPlugins/AutoTreasureHunt-1.0.8.5.zip",
     "LastUpdate": "1795922776"
+  },
+  {
+    "Author": "MewDust",
+    "Name": "DrawPre",
+    "InternalName": "DrawPre",
+    "AssemblyVersion": "0.1.0.6",
+    "Description": "记录 ARR 非玩家技能、实体、EObj及范围、点名、连线和状态/Buff；解析标准Omen扇形角度，并生成分波显示、按读条或物件结束清图的 KDY 草稿。",
+    "Punchline": "ARR 绘制开发数据记录器",
+    "ApplicableVersion": "any",
+    "DalamudApiLevel": 15,
+    "LoadRequiredState": 0,
+    "CanUnloadAsync": false,
+    "Tags": [
+      "ARR",
+      "Replay",
+      "绘制",
+      "开发"
+    ],
+    "TestingAssemblyVersion": null,
+    "IsHide": false,
+    "IsTestingExclusive": false,
+    "RepoUrl": "https://github.com/MewDust/Cino/tree/main/KdyPre",
+    "DownloadLinkInstall": "https://raw.githubusercontent.com/MewDust/Cino/74cc5b77d2edd6304ead2a3226e798b0c38cade2/KdyPre/DrawPre-0.1.0.6.zip",
+    "DownloadLinkTesting": "https://raw.githubusercontent.com/MewDust/Cino/74cc5b77d2edd6304ead2a3226e798b0c38cade2/KdyPre/DrawPre-0.1.0.6.zip",
+    "DownloadLinkUpdate": "https://raw.githubusercontent.com/MewDust/Cino/74cc5b77d2edd6304ead2a3226e798b0c38cade2/KdyPre/DrawPre-0.1.0.6.zip",
+    "LastUpdate": "1798776920"
   }
 ]
