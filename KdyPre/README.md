@@ -30,7 +30,7 @@ https://raw.githubusercontent.com/MewDust/Cino/main/pluginmaster.json
 
 - [DrawPre/](./DrawPre/)：插件源码、项目、测试源码及构建脚本。
 - [DrawPre-0.1.0.6.zip](./DrawPre-0.1.0.6.zip)：编译完成的安装包，包含 DLL、插件清单、依赖清单、PDB 和说明。
-- [pluginmaster.json](./pluginmaster.json)：统一清单的兼容入口，与仓库根目录清单一致，包含两个插件；安装与更新地址固定到对应安装包的 Git 提交。
+- [根目录 pluginmaster.json](../pluginmaster.json)：唯一的卫月仓库清单，包含两个插件；安装与更新地址固定到对应安装包的 Git 提交。
 
 安装 .NET 10 SDK 和国服卫月开发文件后，在 `DrawPre` 目录运行：
 
@@ -40,4 +40,4 @@ https://raw.githubusercontent.com/MewDust/Cino/main/pluginmaster.json
 
 输出 DLL 位于 `DrawPre/bin/Release/DrawPre.dll`，安装包位于 `DrawPre/dist/`。构建脚本只编译和打包，不运行测试或读取录像。
 
-本目录与仓库根目录的 `DigPlugins/` 同级，项目、源码及安装包分别管理，卫月内使用同一个仓库地址。原先的 `KdyPre/pluginmaster.json` 地址继续可用，也会显示两个插件。
+本目录与仓库根目录的 `DigPlugins/` 同级，项目、源码及安装包分别管理，卫月内只使用仓库根目录的统一地址。

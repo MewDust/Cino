@@ -18,6 +18,6 @@ https://raw.githubusercontent.com/MewDust/Cino/main/pluginmaster.json
 - [AutoTreasureHunt.csproj](./AutoTreasureHunt.csproj) 及同目录 `.cs`：插件项目与源码。
 - [Resources/](./Resources/)：插件资源。
 - 历史版本的 `AutoTreasureHunt-*.zip`：旧版安装包。
-- [pluginmaster.json](./pluginmaster.json)：统一清单的兼容入口，与仓库根目录清单一致，包含两个插件。
+- [根目录 pluginmaster.json](../pluginmaster.json)：唯一的卫月仓库清单，包含两个插件。
 
 本目录只存放海豹助手相关内容；DrawPre 的源码、构建脚本和安装包位于同级 `KdyPre/`。
