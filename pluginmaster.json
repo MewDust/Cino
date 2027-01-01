@@ -26,8 +26,8 @@
     "Author": "MewDust",
     "Name": "DrawPre",
     "InternalName": "DrawPre",
-    "AssemblyVersion": "0.1.0.17",
-    "Description": "保留uimoe外观，技能列表增量传输并复用表格行与单元格，降低持续录制时刷新开销；记录ARR机制并生成KDY草稿。",
+    "AssemblyVersion": "0.1.0.18",
+    "Description": "加载插件时后台预热本地UI、字体和首页，关闭后保留缓存；隐藏时暂停轮询与动画，记录ARR机制并生成KDY草稿。",
     "Punchline": "ARR 绘制开发数据记录器",
     "ApplicableVersion": "any",
     "DalamudApiLevel": 15,
@@ -43,9 +43,9 @@
     "IsHide": false,
     "IsTestingExclusive": false,
     "RepoUrl": "https://github.com/MewDust/Cino/tree/main/KdyPre",
-    "DownloadLinkInstall": "https://raw.githubusercontent.com/MewDust/Cino/ee5cd4e07f433fc106ab4b790def08ec4922a573/KdyPre/DrawPre-0.1.0.17.zip",
-    "DownloadLinkTesting": "https://raw.githubusercontent.com/MewDust/Cino/ee5cd4e07f433fc106ab4b790def08ec4922a573/KdyPre/DrawPre-0.1.0.17.zip",
-    "DownloadLinkUpdate": "https://raw.githubusercontent.com/MewDust/Cino/ee5cd4e07f433fc106ab4b790def08ec4922a573/KdyPre/DrawPre-0.1.0.17.zip",
-    "LastUpdate": "1798797054"
+    "DownloadLinkInstall": "https://raw.githubusercontent.com/MewDust/Cino/6aad6d375682e885d8ecf160e079ffce85967f7c/KdyPre/DrawPre-0.1.0.18.zip",
+    "DownloadLinkTesting": "https://raw.githubusercontent.com/MewDust/Cino/6aad6d375682e885d8ecf160e079ffce85967f7c/KdyPre/DrawPre-0.1.0.18.zip",
+    "DownloadLinkUpdate": "https://raw.githubusercontent.com/MewDust/Cino/6aad6d375682e885d8ecf160e079ffce85967f7c/KdyPre/DrawPre-0.1.0.18.zip",
+    "LastUpdate": "1798797786"
   }
 ]
