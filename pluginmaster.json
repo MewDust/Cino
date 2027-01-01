@@ -26,8 +26,8 @@
     "Author": "MewDust",
     "Name": "DrawPre",
     "InternalName": "DrawPre",
-    "AssemblyVersion": "0.1.0.9",
-    "Description": "记录ARR技能与机制数据，依据当场来源、读条实例及生命周期生成KDY粗绘；校准回放时钟，改进地面锚点、分波和结束清图。",
+    "AssemblyVersion": "0.1.0.10",
+    "Description": "记录ARR技能与helper作用；依据本场实体出现、盘面显现及交换helper连线生成提前范围，短读条接管，按机制结束清图。",
     "Punchline": "ARR 绘制开发数据记录器",
     "ApplicableVersion": "any",
     "DalamudApiLevel": 15,
@@ -43,9 +43,9 @@
     "IsHide": false,
     "IsTestingExclusive": false,
     "RepoUrl": "https://github.com/MewDust/Cino/tree/main/KdyPre",
-    "DownloadLinkInstall": "https://raw.githubusercontent.com/MewDust/Cino/b2f6996e620b4468c62c4f5f7e7bc53949896101/KdyPre/DrawPre-0.1.0.9.zip",
-    "DownloadLinkTesting": "https://raw.githubusercontent.com/MewDust/Cino/b2f6996e620b4468c62c4f5f7e7bc53949896101/KdyPre/DrawPre-0.1.0.9.zip",
-    "DownloadLinkUpdate": "https://raw.githubusercontent.com/MewDust/Cino/b2f6996e620b4468c62c4f5f7e7bc53949896101/KdyPre/DrawPre-0.1.0.9.zip",
-    "LastUpdate": "1798786232"
+    "DownloadLinkInstall": "https://raw.githubusercontent.com/MewDust/Cino/a94eacd027df2e00842bc8f1e4d0400c6c2f76d1/KdyPre/DrawPre-0.1.0.10.zip",
+    "DownloadLinkTesting": "https://raw.githubusercontent.com/MewDust/Cino/a94eacd027df2e00842bc8f1e4d0400c6c2f76d1/KdyPre/DrawPre-0.1.0.10.zip",
+    "DownloadLinkUpdate": "https://raw.githubusercontent.com/MewDust/Cino/a94eacd027df2e00842bc8f1e4d0400c6c2f76d1/KdyPre/DrawPre-0.1.0.10.zip",
+    "LastUpdate": "1798788898"
   }
 ]
