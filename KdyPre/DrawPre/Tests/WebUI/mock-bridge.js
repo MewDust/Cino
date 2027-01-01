@@ -7,7 +7,7 @@
     type:['ActionEffect','StartCasting','Tether','TargetIcon','EnvControl','StatusAddObserved'][i%6],
     action:i%6<2?skills[i%skills.length].action:null,id:i%6===2?207:i%6===3?101:null,sourceId:'NPC_TEST',targetId:i%6===2?'NPC_TEST_2':'Player_01',
     note:i%6===4?'合成盘面激活信号':'合成机制线索',environment:i%6===4?{index:2,eventId:900301,state:1,timelineIndex:2}:null}));
-  const data={version:'0.1.0.11',status:'就绪 · 界面预览使用合成数据',draftStatus:'可使用当前记录或选择保存的记录生成草稿。',isRecording:false,lastDirectory:'C:/DrawPre/SyntheticRecording',
+  const data={version:'0.1.0.12',status:'就绪 · 界面预览使用合成数据',draftStatus:'可使用当前记录或选择保存的记录生成草稿。',isRecording:false,lastDirectory:'C:/DrawPre/SyntheticRecording',
     playback:{inReplay:true,replayMs:163500,paused:false,speed:1,title:'合成回放 · 界面预览'},
     counts:{events:2468,skills:80,entities:46,live:12,dropped:0,failures:0,nativeFailures:0,draftSkills:80,eobjs:3,mechanics:18},
     settings:{autoStartReplay:false,recordPositions:true,recordStatuses:true,positionIntervalMs:200,exportDirectory:''}};

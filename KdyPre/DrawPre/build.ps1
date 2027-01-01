@@ -19,7 +19,7 @@ foreach ($drawPreFile in @('DrawPre.dll', 'DrawPre.json', 'DrawPre.deps.json', '
 Copy-Item -LiteralPath (Join-Path $drawPreProject 'README.md') -Destination $drawPreStage -Force
 Copy-Item -LiteralPath (Join-Path $drawPreProject 'KDY适配记录.md') -Destination $drawPreStage -Force
 $drawPreWebRoot = Join-Path $drawPreBuild 'UIRoot'
-foreach ($drawPreWebRequired in @('index.html','app.js','app.css','vendor\uimoe\uimoe.css','vendor\uimoe\uimoe.js','vendor\uimoe\svg-B8uUaKcr.js','vendor\uimoe\LICENSE','THIRD-PARTY.md')) {
+foreach ($drawPreWebRequired in @('index.html','app.js','app.css','vendor\uimoe\uimoe.css','vendor\uimoe\uimoe.js','vendor\uimoe\svg-B8uUaKcr.js','vendor\uimoe\LICENSE','vendor\fonts\MochiyPopOne-400-latin.ttf','vendor\fonts\MPLUSRounded1c-400-latin.ttf','vendor\fonts\MPLUSRounded1c-700-latin.ttf','vendor\fonts\MochiyPopOne-OFL.txt','vendor\fonts\MPLUSRounded1c-OFL.txt','THIRD-PARTY.md')) {
     if (-not (Test-Path -LiteralPath (Join-Path $drawPreWebRoot $drawPreWebRequired) -PathType Leaf)) { throw ('WebUI asset missing: ' + $drawPreWebRequired) }
 }
 $drawPreWebStage = Join-Path $drawPreStage 'UIRoot'

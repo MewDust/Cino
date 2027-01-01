@@ -112,6 +112,8 @@ window.addEventListener('beforeunload',()=>{stopped=true;});
 function renderSnapshot(data) {
   const c=data.counts??{},p=data.playback??{};
   $('version').textContent=`DrawPre ${data.version??''}`;
+  const counter=$('hero-event-counter');
+  if(counter.getAttribute('value')!==String(c.events??0))counter.setAttribute('value',String(c.events??0));
   $('capture-status').textContent=data.status??'';$('footer-status').textContent=data.status??'已连接';
   $('footer-dot').style.background=data.isRecording?'var(--moe-danger-deep)':'var(--moe-mint-deep)';
   $('playback-badge').textContent=p.inReplay?`${p.paused?'Ⅱ 暂停':'▷ 播放'} ${time(p.replayMs)} · ${number(p.speed)}×`:'等待 ARR 回放';
@@ -221,9 +223,18 @@ $('load-recordings').addEventListener('click',async()=>{
   }catch(error){toast(error.message,true);}
 });
 $('saved-recordings').addEventListener('change',()=>{if($('saved-recordings').value){$('draft-source').value=$('saved-recordings').value;storeDraft();}});
-const themes=new Set(['lavender','sakura','mint','yoru']);
-try{const theme=localStorage.getItem('drawpre.theme');if(themes.has(theme)){$('theme').value=theme;document.documentElement.dataset.moeTheme=theme;}}catch{/* Defaults remain usable. */}
-$('theme').addEventListener('change',()=>{const theme=$('theme').value;if(!themes.has(theme))return;document.documentElement.dataset.moeTheme=theme;try{localStorage.setItem('drawpre.theme',theme);}catch{/* Theme remains active for this session. */}});
+const themes=new Set(['sakura','mint','sora','lemon','lavender','peach','yoru']);
+function applyTheme(theme,save=false){
+  if(!themes.has(theme))return;
+  $('theme').value=theme;document.documentElement.dataset.moeTheme=theme;
+  document.querySelectorAll('[data-theme]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.theme===theme)));
+  if(save)try{localStorage.setItem('drawpre.stickerTheme',theme);}catch{/* Current theme remains active without storage. */}
+}
+let initialTheme='sakura';
+try{const saved=localStorage.getItem('drawpre.stickerTheme');if(themes.has(saved))initialTheme=saved;}catch{/* Use the reference site's sakura theme. */}
+applyTheme(initialTheme);
+$('theme').addEventListener('change',()=>applyTheme($('theme').value,true));
+document.querySelector('.theme-swatches').addEventListener('click',event=>{const b=event.target.closest('[data-theme]');if(b)applyTheme(b.dataset.theme,true);});
 poll(true);
 
 // Kept dependency-free and exported for deterministic formatting checks.
