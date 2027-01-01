@@ -41,6 +41,23 @@ function refreshGlassRegion(){
 }
 window.addEventListener('resize',refreshGlassRegion);
 document.fonts?.ready.then(refreshGlassRegion);
+// Native Dalamud dragging already excludes buttons, inputs, selects and links.
+// Labels/summary keep their default click actions; scrollbar drags must reach
+// Chromium without reaching its document-level native window-drag listener.
+document.querySelectorAll('label,summary').forEach(el=>el.setAttribute('data-dalamud-no-drag',''));
+window.addEventListener('mousedown',event=>{
+  if(event.button!==0)return;
+  for(const el of event.composedPath()){
+    if(!(el instanceof HTMLElement))continue;
+    const style=getComputedStyle(el),r=el.getBoundingClientRect();
+    const borderRight=parseFloat(style.borderRightWidth)||0,borderBottom=parseFloat(style.borderBottomWidth)||0;
+    const vertical=/auto|scroll|overlay/.test(style.overflowY)&&el.scrollHeight>el.clientHeight&&
+      event.clientX>=r.left+el.clientLeft+el.clientWidth&&event.clientX<r.right-borderRight;
+    const horizontal=/auto|scroll|overlay/.test(style.overflowX)&&el.scrollWidth>el.clientWidth&&
+      event.clientY>=r.top+el.clientTop+el.clientHeight&&event.clientY<r.bottom-borderBottom;
+    if(vertical||horizontal){event.stopPropagation();return;}
+  }
+},true);
 
 function navHtml() {
   return Object.entries(pages).map(([key, value]) => `${key==='draft'?'<div class="nav-group">创作空间</div>':key==='settings'?'<div class="nav-group">工作偏好</div>':''}<button type="button" class="nav-item${key===page?' active':''}" data-nav="${key}" aria-current="${key===page?'page':'false'}">${icons[key]}<span>${value[0]}</span></button>`).join('');

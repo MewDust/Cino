@@ -7,7 +7,11 @@ html[data-moe-theme]{--moe-font-body:'M PLUS Rounded 1c','Microsoft YaHei UI','M
 html,body{height:100%;margin:0;overflow:hidden;background:transparent}
 /* Keep the WebView canvas transparent outside the rounded plugin window.
    Clip fixed drawers/backdrops too, so they cannot repaint the outer corners. */
-body.moe{font-size:14px;background:transparent;clip-path:inset(0 round 24px)}
+body.moe{font-size:14px;background:transparent;clip-path:inset(0 round 24px);cursor:move;user-select:none}
+.sidebar{cursor:default}
+input,textarea,[contenteditable=true],#detail-json{cursor:text;user-select:text}
+select,summary,label{cursor:pointer}
+::-webkit-scrollbar{cursor:default}
 button,input,select{font:inherit}
 button,select{-webkit-app-region:no-drag}
 button{cursor:pointer}

@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="./vendor/uimoe/uimoe.css">
   <link rel="stylesheet" href="./app.css">
 </head>
-<body class="moe">
+<body class="moe" data-dalamud-drag>
   <div class="app-shell" data-dalamud-material="acrylic" data-dalamud-blur="3.2" data-dalamud-blur-noise="0.12" data-dalamud-blur-rounding="24">
     <header class="titlebar moe-navbar" data-dalamud-drag>
       <div class="brand"><moe-neko mood="happy" size="34" aria-hidden="true"></moe-neko><strong>DrawPre</strong><span class="brand-caption moe-badge moe-badge--soft">绘制手帖 ♡</span></div>
@@ -21,7 +21,7 @@
       </div>
     </header>
     <div class="workspace">
-      <aside class="sidebar">
+      <aside class="sidebar" data-dalamud-no-drag>
         <div class="sidebar-intro"><span class="moe-badge moe-badge--soft">绘制手帖</span><p>今天也要<br>提前看见危险 <span>♡</span></p></div>
         <nav id="navigation" aria-label="主导航"></nav>
         <div class="sidebar-bottom"><div class="local-badge"><i></i> 本地记录 · 离线界面</div><span id="version">DrawPre</span><span class="ui-credit">UI · uimoe / MIT</span></div>
@@ -57,7 +57,7 @@
     </div>
     <footer class="app-footer"><span><i id="footer-dot"></i><span id="footer-status">正在连接插件</span></span><span>DrawPre · 一点点，把绘制做得更准确 <span class="resize-grip" data-dalamud-resize="se" aria-label="调整窗口大小">◢</span></span></footer>
   </div>
-  <div class="detail-backdrop" id="detail-backdrop" hidden></div><aside class="detail-drawer" id="detail-drawer" aria-label="数据详情" aria-modal="true" role="dialog" hidden><div class="drawer-heading"><div><span class="eyebrow">A CLOSER LOOK</span><h2 id="detail-title">线索详情</h2></div><button class="icon-button" id="close-detail" aria-label="关闭详情">×</button></div><p class="drawer-description">完整字段与原始证据，供进一步核对。</p><button class="moe-btn moe-btn--outline" id="copy-detail">复制 JSON</button><pre id="detail-json" tabindex="0"></pre></aside>
+  <div class="detail-backdrop" id="detail-backdrop" data-dalamud-no-drag hidden></div><aside class="detail-drawer" id="detail-drawer" aria-label="数据详情" aria-modal="true" role="dialog" hidden><div class="drawer-heading"><div><span class="eyebrow">A CLOSER LOOK</span><h2 id="detail-title">线索详情</h2></div><button class="icon-button" id="close-detail" aria-label="关闭详情">×</button></div><p class="drawer-description">完整字段与原始证据，供进一步核对。</p><button class="moe-btn moe-btn--outline" id="copy-detail">复制 JSON</button><pre id="detail-json" data-dalamud-no-drag tabindex="0"></pre></aside>
   <div id="toast" role="status" hidden></div>
   <script type="module" src="./app.js"></script>
 </body>
