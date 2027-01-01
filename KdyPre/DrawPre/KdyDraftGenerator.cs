@@ -32,6 +32,7 @@ public static partial class KdyDraftGenerator
         if (selected.Length == 0 && session.EObjs.Length == 0 && session.Statuses.Length == 0 && session.Environments.Length == 0
             && session.MarkerIds.Length == 0 && session.TetherIds.Length == 0) throw new InvalidOperationException("已有记录中没有匹配的技能、EObj或机制信号。");
         var plans = selected.Select(s=>Plan(s,options)).ToArray();
+        var sequenceFollows=RotationPlans(session,options).Select(r=>r.Sequence.FollowActionId).ToHashSet();
         var waveGroups = BuildWaveGroups(plans);
         var guid = options.ScriptGuid == Guid.Empty ? Guid.NewGuid() : options.ScriptGuid;
         var className = "DrawPreDraft_" + guid.ToString("N");
@@ -45,7 +46,7 @@ public static partial class KdyDraftGenerator
             "绘制尺寸来自客户端表候选；锚点按本场样本推定，需逐技能核对跟随/快照和实际判定。",
             "扇形全角度可由标准Omen资源命名解析，注释保留路径依据；未知或冲突角度仍保留TODO。",
             "范围修订仅按数字技能ID应用并保留作者依据；位置锁定、Owner随动与朝向模式可按技能单独修订。",
-            "只有结算事件的技能不能据此提前预测，保留 TODO 入口；头标和连线不自动猜测攻略。",
+            "无独立读条的技能默认保留TODO；同实例、固定原点、稳定步进/间隔及方向头标共同证明的连续旋转可按前一轮结算预警下一轮。",
             "普通AOE到读条结束即销毁，不叠加效果包延迟；取消读条、来源移除和重置也清图。",
             "同组只展示当前最早结束的一波，同波次可同时显示；不把多波并集当成单次全场AOE。",
             "跨ID自动分组需重复的同类不同来源、有效且重叠的读条证据；取消读条不作为波次依据。",
@@ -82,6 +83,7 @@ public static partial class KdyDraftGenerator
         L("    public bool EnableRanges { get; set; } = true;"); L();
         AppendRuntimeFields(b,session,options);
         AppendPreviewFields(b,session,options);
+        AppendRotationFields(b,session,options);
         L("    public void Init(ScriptAccessory accessory)"); L("    {"); L("        lock (_gate)"); L("        {");
         L("            _accessory = accessory;"); L("            _disposed = false;"); L("            _serial = 0;");
         L("            _active.Clear();"); L("            accessory.Method.RemoveDraw(\"^\" + Prefix + \".*\");");
@@ -190,7 +192,7 @@ public static partial class KdyDraftGenerator
             else
             {
                 L($"        // 数字技能ID {a.Id}；文字技能ID：{Comment(name)}。");
-                L("        // TODO：结算时才收到此事件；不能把结算后绘图冒充提前预警。");
+                L(sequenceFollows.Contains(a.Id)?"        // 此ID的连续旋转由 AdvanceRotation 在前一轮结算时绘制下一轮；这里保留独立基础范围的缺项说明。":"        // TODO：结算时才收到此事件；不能把结算后绘图冒充提前预警。");
                 foreach (var missing in plan.Missing) L("        // TODO：" + Comment(missing));
             }
             L("    }");
@@ -220,6 +222,7 @@ public static partial class KdyDraftGenerator
         foreach (var n in session.NpcTypes) L($"    // DataId {n.DataId}（0x{n.DataId:X}）：{Comment(n.Name)}；{Comment(n.Kind)}");
         AppendRuntimeMethods(b,session,options);
         AppendPreviewMethods(b);
+        AppendRotationMethods(b);
         L();
         L("    private string BeginDrawLocked(ulong source, uint action, ScriptAccessory accessory)");
         L("    {"); L("        var key = (source, action);");
@@ -250,6 +253,7 @@ public static partial class KdyDraftGenerator
         L("            _pending.Clear(); _eobjDraws.Clear(); _endedEobjs.Clear();");
         L("            if (_frameHandle.Length > 0) _accessory?.Method.UnregistFrameworkUpdateAction(_frameHandle);");
         L("            _frameHandle = \"\";");
+        L("            ResetPreviewStateLocked();");
         L("            _accessory?.Method.RemoveDraw(\"^\" + Prefix + \".*\");");
         L("        }"); L("    }"); L("}");
         return new(b.ToString(), className + ".cs", plans, notes.ToArray());
@@ -257,6 +261,9 @@ public static partial class KdyDraftGenerator
 
     public static DraftExportResult Export(DraftSession session, DraftOptions options, string recordDirectory)
     {
+        options=DraftRules.Load(options);
+        var rotations=RotationPlans(session,options).Select(r=>r.Sequence).ToArray();
+        var sequenceIds=rotations.Select(r=>r.FollowActionId).ToHashSet();
         var code = Generate(session, options);
         var folder = Path.Combine(Path.GetFullPath(recordDirectory), "KdyDrafts");
         Directory.CreateDirectory(folder);
@@ -267,7 +274,7 @@ public static partial class KdyDraftGenerator
         {
             sourceLabel = session.Label, options.SkillFilter, incompleteFragment = session.Partial || options.MarkAsIncomplete,
             code.Notes, skills = code.Plans.Select(p => new { numericSkillId = p.Evidence.Action.Id,
-                textSkillId = Name(p.Evidence.Action), generatedDrawing = p.HasDrawing, p.DrawType, p.Anchor,
+                textSkillId = Name(p.Evidence.Action), generatedDrawing = p.HasDrawing||sequenceIds.Contains(p.Evidence.Action.Id), directCastDrawing=p.HasDrawing, sequenceDrawing=sequenceIds.Contains(p.Evidence.Action.Id), p.DrawType, p.Anchor,
                 p.Length, p.Width, p.Radius, p.InnerRadius, p.AngleDegrees, p.FallbackDurationMs, p.ExtraDurationMs, p.Missing,
                 p.SnapshotPosition, p.FollowOwnerRotation, p.FacingMode, p.RotationOffsetDegrees, p.Offset, p.WaveGroup, p.SourceDataIds, p.RuleEvidence,
                 clientCastType = p.Evidence.Action.CastType, clientEffectRange = p.Evidence.Action.EffectRangeRaw,
@@ -276,10 +283,10 @@ public static partial class KdyDraftGenerator
                 omenId = p.Evidence.Action.OmenId, omenPath = p.Evidence.Action.OmenPath,
                 omenAllyPath = p.Evidence.Action.OmenAllyPath, omenAltId = p.Evidence.Action.OmenAltId,
                 omenAltPath = p.Evidence.Action.OmenAltPath, omenAltAllyPath = p.Evidence.Action.OmenAltAllyPath,
-                p.ExcludedAsRaidwide, lifetime = "读条结束", waves = p.Evidence.Windows, omenDelaysRaw = p.Evidence.OmenDelaysRaw,
+                p.ExcludedAsRaidwide, lifetime = sequenceIds.Contains(p.Evidence.Action.Id)?"前一轮结算后只显示下一轮；按机制时钟和实际结算清理":"读条结束", waves = p.Evidence.Windows, omenDelaysRaw = p.Evidence.OmenDelaysRaw,
                 observedEndToEffectMs = p.Evidence.EffectExtraMs }),
             eobjs = session.EObjs, statuses = session.Statuses, environments = session.Environments,
-            appearanceRanges=session.AppearanceRanges, environmentRanges=session.EnvironmentRanges, helpers=session.Helpers,
+            appearanceRanges=session.AppearanceRanges, environmentRanges=session.EnvironmentRanges, rotationSequences=rotations, helpers=session.Helpers,
             options.RaidwideRadiusThreshold, options.RaidwideSkillFilter,
         }, JsonFormat.Pretty), new UTF8Encoding(false));
         var rulesPath = Path.Combine(folder, Path.GetFileNameWithoutExtension(code.FileName) + ".rules.json");
@@ -295,7 +302,7 @@ public static partial class KdyDraftGenerator
             SnapshotPosition = p.SnapshotPosition, WaveGroup = p.WaveGroup,
             SourceDataIds = p.SourceDataIds,
         }), JsonFormat.Pretty), new UTF8Encoding(false));
-        return new(path, details, code.Plans.Length, code.Plans.Count(p => p.HasDrawing));
+        return new(path, details, code.Plans.Length, code.Plans.Where(p=>p.HasDrawing).Select(p=>p.Evidence.Action.Id).Concat(sequenceIds).Distinct().Count());
     }
 
     public static DraftPlan Plan(DraftSkill skill) => Plan(skill,new DraftOptions());

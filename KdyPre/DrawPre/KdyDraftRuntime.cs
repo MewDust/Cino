@@ -203,6 +203,7 @@ public static partial class KdyDraftGenerator
             UpdateEObjRangesLocked(_accessory);
             UpdateEnvironmentRangesLocked(_accessory);
             UpdateAppearanceRangesLocked(_accessory);
+            UpdateRotationRangesLocked(now,_accessory);
         }
     }
 
@@ -266,6 +267,7 @@ public static partial class KdyDraftGenerator
     {
         lock (_gate)
         {
+            ClearRotationLocked(ev.SourceId,accessory);
             HandoffPreviewLocked(ev.ActionId,ev.SourceId,accessory);
             if (ev.ActionId > 0) ClearSkillLocked(ev.SourceId, ev.ActionId, accessory);
             else foreach (var key in new List<(ulong Source, uint Action)>(_active.Keys)) if (key.Source == ev.SourceId) ClearSkillLocked(key.Source, key.Action, accessory);
@@ -277,6 +279,7 @@ public static partial class KdyDraftGenerator
     {
         lock (_gate)
         {
+            ClearRotationLocked(ev.SourceId,accessory); _rotationMarkers.Remove(ev.SourceId);
             ClearPreviewLinksLocked(ev.SourceId,0,true);
             HandoffPreviewLocked(0,ev.SourceId,accessory);
             if (_appearanceDrawn.Remove(ev.SourceId,out var appearance)) accessory.Method.RemoveDraw("^" + appearance + "$" );

@@ -6,7 +6,8 @@
     <NoWarn>$(NoWarn);CS9113</NoWarn>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="Fakes.cs" /><Compile Include="Program.cs" />
+    <Compile Include="Fakes.cs" /><Compile Include="Program.cs" Condition="'$(RegressionProgram)'==''" />
+    <Compile Include="$(RegressionProgram)" Condition="'$(RegressionProgram)'!=''" />
     <Compile Include="$(GeneratedScriptPath)" Link="Generated.cs" />
   </ItemGroup>
 </Project>

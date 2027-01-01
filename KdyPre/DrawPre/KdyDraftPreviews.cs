@@ -28,9 +28,10 @@ public static partial class KdyDraftGenerator
         b.AppendLine("    private sealed class PreviewShape { public DrawTypeEnum Type { get; set; } public Vector2 Scale { get; set; } public float Inner { get; set; } public float Radian { get; set; } }");
         b.AppendLine("    private sealed class PreviewLink { public uint Id { get; set; } public uint SourceData { get; set; } public uint TargetData { get; set; } public Vector3 SourcePosition { get; set; } public Vector3 TargetPosition { get; set; } }");
         b.AppendLine("    private readonly Dictionary<(ulong Source, ulong Target, uint Id), PreviewLink> _previewLinks = new();");
-        b.AppendLine("    private sealed class EnvironmentLayoutSpec { public uint Scope { get; set; } public uint Action { get; set; } public byte[] Indices { get; set; } = Array.Empty<byte>(); public uint[] States { get; set; } = Array.Empty<uint>(); public (Vector3 Position, float Rotation)[] Cells { get; set; } = Array.Empty<(Vector3, float)>(); public PreviewShape Shape { get; set; } public PreviewLink[] Helpers { get; set; } = Array.Empty<PreviewLink>(); }");
+        b.AppendLine("    private sealed class EnvironmentLayoutSpec { public uint Scope { get; set; } public uint Action { get; set; } public byte[] Indices { get; set; } = Array.Empty<byte>(); public uint[] States { get; set; } = Array.Empty<uint>(); public Dictionary<byte,uint> Resolution { get; set; } = new(); public (Vector3 Position, float Rotation)[] Cells { get; set; } = Array.Empty<(Vector3, float)>(); public PreviewShape Shape { get; set; } public PreviewLink[] Helpers { get; set; } = Array.Empty<PreviewLink>(); }");
         b.AppendLine("    private readonly Dictionary<uint, Dictionary<byte, uint>> _environmentState = new();");
         b.AppendLine("    private readonly Dictionary<(uint Scope, uint Action), int> _environmentDrawn = new();");
+        b.AppendLine("    private readonly Dictionary<(uint Scope, uint Action), double> _environmentHandoffUntil = new();");
         b.AppendLine("    private readonly HashSet<(uint Scope, uint Action)> _environmentSuppressed = new();");
         b.AppendLine("    private readonly HashSet<(uint Scope, uint Action)> _helperInvalidated = new();");
         b.AppendLine("    private readonly Dictionary<ulong, string> _appearanceDrawn = new();");
@@ -43,7 +44,7 @@ public static partial class KdyDraftGenerator
             var p=PreviewPlan(layout.Action,options);
             b.AppendLine($"        // 数字技能ID {layout.Action.Id}；文字技能ID {Comment(Name(layout.Action))}；本场{layout.Samples}批，显现信号比短读条早{Math.Round(layout.LeadMs)}ms。坐标来自本场信号组合，不是通用场地模板。");
             string Vector(Point p)=>$"new Vector3({Float(p.X)}, {Float(p.Y)}, {Float(p.Z)})";
-            b.AppendLine($"        new() {{ Scope = {layout.EventId}u, Action = {layout.Action.Id}u, Indices = new byte[] {{ {string.Join(", ",layout.Conditions.Select(c=>c.Index))} }}, States = new uint[] {{ {string.Join(", ",layout.Conditions.Select(c=>c.State+"u"))} }}, Shape = {Shape(p)}, Helpers = new PreviewLink[] {{");
+            b.AppendLine($"        new() {{ Scope = {layout.EventId}u, Action = {layout.Action.Id}u, Indices = new byte[] {{ {string.Join(", ",layout.Conditions.Select(c=>c.Index))} }}, States = new uint[] {{ {string.Join(", ",layout.Conditions.Select(c=>c.State+"u"))} }}, Resolution = new Dictionary<byte,uint> {{ {string.Join(", ",layout.ResolutionConditions.Select(c=>$"[{c.Index}] = {c.State}u"))} }}, Shape = {Shape(p)}, Helpers = new PreviewLink[] {{");
             foreach(var helper in layout.Helpers) b.AppendLine($"            new() {{ Id = {helper.Id}u, SourceData = {helper.SourceDataId}u, TargetData = {helper.TargetDataId}u, SourcePosition = {Vector(helper.SourcePosition)}, TargetPosition = {Vector(helper.TargetPosition)} }},");
             b.AppendLine("        }, Cells = new (Vector3, float)[] {");
             foreach(var c in layout.Cells) b.AppendLine($"            (new Vector3({Float(c.Position.X)}, {Float(c.Position.Y)}, {Float(c.Position.Z)}), {Float(c.Rotation)}),");
@@ -65,10 +66,10 @@ public static partial class KdyDraftGenerator
 
     private void ResetPreviewStateLocked()
     {
-        _environmentState.Clear(); _environmentDrawn.Clear(); _environmentSuppressed.Clear();
+        _environmentState.Clear(); _environmentDrawn.Clear(); _environmentSuppressed.Clear(); _environmentHandoffUntil.Clear();
         _helperInvalidated.Clear();
         _previewLinks.Clear();
-        _appearanceDrawn.Clear(); _appearanceEnded.Clear();
+        _appearanceDrawn.Clear(); _appearanceEnded.Clear(); ResetRotationStateLocked();
     }
 
     private static bool TryPreviewNumber(string text, HashSet<uint> expected, out uint value)
@@ -109,8 +110,18 @@ public static partial class KdyDraftGenerator
                 if (layout.Scope == scope) for (var i = 0; i < layout.Indices.Length; i++) if (layout.Indices[i] == index) expected.Add(layout.States[i]);
             if (expected.Count == 0) return;
             if (!_environmentState.TryGetValue(scope, out var state)) _environmentState[scope] = state = new();
-            var flag = ev["Flag"]; if (flag.Length == 0) flag = ev["State"];
-            if (TryPreviewNumber(flag, expected, out var value)) state[index] = value; else state.Remove(index);
+            // Some KDY builds expose a local ushort Flag beside the complete
+            // packet State. A recognized full state must win over that fragment.
+            var parsed = false; uint value = 0;
+            foreach (var text in new[] { ev["State"], ev["Flag"] })
+                if (TryPreviewNumber(text, expected, out var candidate) && expected.Contains(candidate))
+                { value = candidate; parsed = true; break; }
+            if (!parsed)
+            {
+                var text = ev["State"]; if (text.Length == 0) text = ev["Flag"];
+                if (!TryPreviewNumber(text, expected, out value) || (ev["State"].Length==0 && value <= ushort.MaxValue)) return;
+            }
+            state[index] = value;
             foreach (var layout in _environmentLayouts) if (layout.Scope == scope && layout.Indices.Length > 0 && layout.Indices[0] == index
                 && state.TryGetValue(index,out var current) && current == layout.States[0])
             {
@@ -160,8 +171,25 @@ public static partial class KdyDraftGenerator
         }
         foreach (var key in new List<(uint Scope, uint Action)>(_environmentSuppressed)) if (!matched.ContainsKey(key)) _environmentSuppressed.Remove(key);
         foreach (var key in new List<(uint Scope, uint Action)>(_environmentDrawn.Keys))
-            if (!EnableRanges || !EnableAppearanceRanges || !matched.TryGetValue(key, out var n) || n != _environmentDrawn[key] || _environmentSuppressed.Contains(key))
-            { accessory.Method.RemoveDraw("^" + Prefix + "Env_" + key.Scope + "_" + key.Action + "_.*"); _environmentDrawn.Remove(key); }
+        {
+            var old = _environmentLayouts[_environmentDrawn[key]];
+            _environmentState.TryGetValue(key.Scope,out var state);
+            var transition = !matched.ContainsKey(key) && old.Resolution.Count > 0 && state != null;
+            var endingSeen = false;
+            if (transition)
+                for (var i=0;i<old.Indices.Length;i++)
+                {
+                    if (state.TryGetValue(old.Indices[i],out var observed) && observed!=old.States[i]) endingSeen=true;
+                    if (!state.TryGetValue(old.Indices[i],out var value) ||
+                        (value!=old.States[i] && (!old.Resolution.TryGetValue(old.Indices[i],out var ending) || value!=ending))) transition=false;
+                }
+            transition &= endingSeen;
+            if (transition && !_environmentHandoffUntil.ContainsKey(key)) _environmentHandoffUntil[key]=DraftNowMs()+500;
+            var handoff=transition && _environmentHandoffUntil.TryGetValue(key,out var until) && DraftNowMs()<until;
+            if (!EnableRanges || !EnableAppearanceRanges || _environmentSuppressed.Contains(key) ||
+                (!handoff && (!matched.TryGetValue(key,out var n) || n!=_environmentDrawn[key])))
+            { accessory.Method.RemoveDraw("^" + Prefix + "Env_" + key.Scope + "_" + key.Action + "_.*"); _environmentDrawn.Remove(key); _environmentHandoffUntil.Remove(key); }
+        }
         if (!EnableRanges || !EnableAppearanceRanges) return;
         foreach (var pair in matched)
         {

@@ -55,6 +55,7 @@ public sealed record DraftSession(string Label, uint[] Territories, DraftSkill[]
     public EnvironmentRangeLayout[] EnvironmentRanges { get; init; } = [];
     public AppearanceRange[] AppearanceRanges { get; init; } = [];
     public HelperRoleSummary[] Helpers { get; init; } = [];
+    public RotationSequence[] RotationSequences { get; init; } = [];
 }
 
 // Bounded evidence per skill is kept for the entire session, independently of the recent-event UI.
@@ -84,6 +85,7 @@ public sealed class KdyDraftCapture
     private readonly EObjRangeTracker eobjs = new();
     private readonly MechanicCapture mechanics = new();
     private readonly RangeAssociationCapture associations = new();
+    private readonly RotationSequenceCapture rotations = new();
     public int SkillCount => skills.Count;
     public int EObjCount => eobjs.TypeCount;
     public int MechanicCount => mechanics.Count;
@@ -96,6 +98,7 @@ public sealed class KdyDraftCapture
         eobjs.Reset();
         mechanics.Reset();
         associations.Reset();
+        rotations.Reset();
     }
 
     public EObjRangeEvidence[] Observe(TimelineEvent e)
@@ -134,10 +137,12 @@ public sealed class KdyDraftCapture
             EndCast(e.Segment, actorId, now, e.Type);
         if (e.Type == "ObservationError") notes.Add("原始记录存在采集异常，须检查对应时间线。");
         if (e.Type == "TargetIcon" && e.Id.HasValue) markers.Add(e.Id.Value);
+        if(e.Type is not ("StartCasting" or "ActionEffect")) rotations.Observe(e);
         if (e.Type.StartsWith("Tether", StringComparison.Ordinal) && e.Id.HasValue) tethers.Add(e.Id.Value);
         if (e.Type is not ("StartCasting" or "ActionEffect") || e.Action is not { ActionType: 1 } action) return [];
         if (e.SourceIsPlayer || action.IsPlayerAction || action.IsAutoAttack || IsNormalAttack(action) || IsPlayerOwned(e.SourceId, e.Source)) return [];
         associations.Cast(e);
+        rotations.Observe(e);
         if (!skills.TryGetValue(action.Id, out var skill)) skills[action.Id] = skill = new(action);
         if (action.Found) skill.Action = action;
         if (e.TerritoryId > 0) skill.Territories.Add(e.TerritoryId);
@@ -195,12 +200,13 @@ public sealed class KdyDraftCapture
         if (territories.Length == 0 && initialTerritory > 0) territories = [initialTerritory];
         if (mechanics.Truncated) notes.Add("机制汇总达到上限；完整事件仍以events.jsonl为准。");
         if (associations.Truncated) notes.Add("出现/环境与范围关联样本达到上限，提前范围仅基于已保留样本。");
+        if (rotations.Truncated) notes.Add("连续旋转关联样本达到上限，旋转候选仅基于已保留样本。");
         var entities=npcTypes.Values.Where(n => !IsPlayerOwned(n.EntityId,n)).OrderBy(n => n.DataId).ToArray();
         var environmentRanges=associations.Environments(); var appearanceRanges=associations.Appearances();
         return new(label, territories, rows, markers.Order().ToArray(), tethers.Order().ToArray(),
             entities, partial, notes.ToArray())
         { EObjs = eobjs.Snapshot(), Statuses = mechanics.Statuses(), Environments = mechanics.Environments(),
-            EnvironmentRanges=environmentRanges,AppearanceRanges=appearanceRanges,
+            EnvironmentRanges=environmentRanges,AppearanceRanges=appearanceRanges,RotationSequences=rotations.Snapshot(),
             Helpers=HelperRoles.Build(entities,rows,environmentRanges,appearanceRanges) };
     }
 

@@ -9,6 +9,7 @@ public sealed record EnvironmentRangeLayout(uint TerritoryId, uint EventId, Acti
     EnvironmentRangeCondition[] Conditions, EnvironmentRangeCell[] Cells, int Samples, double LeadMs)
 {
     public RangeHelperLink[] Helpers { get; init; } = [];
+    public EnvironmentRangeCondition[] ResolutionConditions { get; init; } = [];
 }
 public sealed record AppearanceRange(uint TerritoryId, uint DataId, ActionInfo Action, int Samples, double MinLeadMs, double MaxLeadMs);
 
@@ -63,7 +64,11 @@ internal sealed class RangeAssociationCapture
                 var cells=batch.Select(e=>new EnvironmentRangeCell(e.EffectPosition!,e.Source?.Rotation??0)).ToArray();
                 if(cells.Any(c=>!float.IsFinite(c.Rotation))) continue;
                 var layout=new EnvironmentRangeLayout(first.TerritoryId,evidence[0].Key,first.Action!,skill.Key.Data,
-                    active.Select(e=>new EnvironmentRangeCondition(e.Environment!.Index,e.Environment.CombinedState)).ToArray(),cells,1,at-active.Max(Time));
+                    active.Select(e=>new EnvironmentRangeCondition(e.Environment!.Index,e.Environment.CombinedState)).ToArray(),cells,1,at-active.Max(Time))
+                { ResolutionConditions=signals.Where(e=>e.Type=="EnvControl" && e.Environment?.EventId==evidence[0].Key &&
+                    e.Segment==first.Segment && e.TerritoryId==first.TerritoryId && Time(e)>at-500 && Time(e)<=at)
+                    .GroupBy(e=>e.Environment!.Index).Select(g=>g.Last()).Where(e=>active.Any(a=>a.Environment!.Index==e.Environment!.Index))
+                    .Select(e=>new EnvironmentRangeCondition(e.Environment!.Index,e.Environment.CombinedState)).ToArray() };
                 found.Add(layout);
                 var helperEvents=signals.Where(e=>e.Type=="Tether" && e.Id is >0 && e.Source is {KindRaw:2,DataId:>0} && e.Target is {KindRaw:2,DataId:>0}
                     && e.Segment==first.Segment && e.TerritoryId==first.TerritoryId && Time(e)>=Time(open) && Time(e)<at-500).ToArray();

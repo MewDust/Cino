@@ -172,6 +172,7 @@ internal sealed class Recorder
             Entities = allEntities.Values.Select(privacy.ExportEntity).Where(e=>e!=null).Cast<EntityInfo>().ToArray(),
             EObjs = draftReport.EObjs, Statuses = draftReport.Statuses, Environments = draftReport.Environments,
             Helpers = draftReport.Helpers, EnvironmentRanges=draftReport.EnvironmentRanges, AppearanceRanges=draftReport.AppearanceRanges,
+            RotationSequences=draftReport.RotationSequences,
         };
         Saves.Add((writer.DirectoryPath, writer.Complete(report)));
         writer = null;

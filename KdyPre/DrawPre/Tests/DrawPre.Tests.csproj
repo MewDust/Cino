@@ -12,6 +12,8 @@
     <Compile Include="../ReplayTimebase.cs" Link="ReplayTimebase.cs" />
     <Compile Include="../RangeAnchor.cs" Link="RangeAnchor.cs" />
     <Compile Include="../RangeAssociations.cs" Link="RangeAssociations.cs" />
+    <Compile Include="../RotationSequences.cs" Link="RotationSequences.cs" />
+    <Compile Include="../KdyDraftRotations.cs" Link="KdyDraftRotations.cs" />
     <Compile Include="../HelperRoles.cs" Link="HelperRoles.cs" />
     <Compile Include="../WebUiController.cs" Link="WebUiController.cs" />
     <Compile Include="../WebWindowHost.cs" Link="WebWindowHost.cs" />
