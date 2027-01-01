@@ -26,8 +26,8 @@
     "Author": "MewDust",
     "Name": "DrawPre",
     "InternalName": "DrawPre",
-    "AssemblyVersion": "0.1.0.20",
-    "Description": "修复环境完整State/局部Flag适配与短读条交接；补充按本场方向头标和稳定序列逐轮显示的旋转范围候选。支持ARR记录和KDY草稿生成。",
+    "AssemblyVersion": "0.1.0.21",
+    "Description": "记录和草稿默认使用副本中文名，同名加序号；后台自动清理超过7天未更新的数据，保护进行中任务；修复同位helper对象朝向重叠造成的后方范围缺失。",
     "Punchline": "ARR 绘制开发数据记录器",
     "ApplicableVersion": "any",
     "DalamudApiLevel": 15,
@@ -43,9 +43,9 @@
     "IsHide": false,
     "IsTestingExclusive": false,
     "RepoUrl": "https://github.com/MewDust/Cino/tree/main/KdyPre",
-    "DownloadLinkInstall": "https://raw.githubusercontent.com/MewDust/Cino/6fdd75989cf24557a81bac1306f516abd6b36814/KdyPre/DrawPre-0.1.0.20.zip",
-    "DownloadLinkTesting": "https://raw.githubusercontent.com/MewDust/Cino/6fdd75989cf24557a81bac1306f516abd6b36814/KdyPre/DrawPre-0.1.0.20.zip",
-    "DownloadLinkUpdate": "https://raw.githubusercontent.com/MewDust/Cino/6fdd75989cf24557a81bac1306f516abd6b36814/KdyPre/DrawPre-0.1.0.20.zip",
-    "LastUpdate": "1798808320"
+    "DownloadLinkInstall": "https://raw.githubusercontent.com/MewDust/Cino/cb8b9943dc27ca944aa10a9be9fb7a350de53619/KdyPre/DrawPre-0.1.0.21.zip",
+    "DownloadLinkTesting": "https://raw.githubusercontent.com/MewDust/Cino/cb8b9943dc27ca944aa10a9be9fb7a350de53619/KdyPre/DrawPre-0.1.0.21.zip",
+    "DownloadLinkUpdate": "https://raw.githubusercontent.com/MewDust/Cino/cb8b9943dc27ca944aa10a9be9fb7a350de53619/KdyPre/DrawPre-0.1.0.21.zip",
+    "LastUpdate": "1798810640"
   }
 ]
