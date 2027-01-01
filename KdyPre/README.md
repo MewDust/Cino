@@ -2,7 +2,7 @@
 
 DrawPre 是用于 KDY 绘制开发的 ARR 数据记录插件，支持卫月 API 15 / .NET 10。记录非玩家技能、范围候选、NPC/EObj、点名、连线和状态/Buff，并根据已记录片段生成 KDY 绘制草稿。
 
-当前版本：**0.1.0.10**。新增Helper作用记录及helpers.csv，按本场实体出现、盘面显现和交换helper连线关联提前范围，短读条接管并清图；修复高速回放的快照与混合锚点遗漏。运行及生成均无需本机ScriptCache。详细依据见 [KDY适配记录](./DrawPre/KDY适配记录.md)。
+当前版本：**0.1.0.11**。替换为 [uimoe](https://github.com/metdxt/uimoe) 二次元风格的游戏内 WebUI，支持淡紫、樱花、薄荷及夜色主题。录制、技能范围、Helper、EObj、时间线与草稿功能均已接入；保留旧卫月的恢复界面。运行及生成均无需本机ScriptCache。绘制依据见 [KDY适配记录](./DrawPre/KDY适配记录.md)。
 
 ## 安装
 
@@ -14,7 +14,7 @@ https://raw.githubusercontent.com/MewDust/Cino/main/pluginmaster.json
 
 保存并刷新插件列表，搜索 **DrawPre** 后安装。输入 `/drawpre` 打开界面。该地址也提供同仓库的[海豹助手](../DigPlugins/)。
 
-也可以[下载完整插件包](./DrawPre-0.1.0.10.zip)，解压后通过卫月开发插件设置加载 `DrawPre.dll`，保留包内文件。
+也可以[下载完整插件包](./DrawPre-0.1.0.11.zip)，解压后通过卫月开发插件设置加载 `DrawPre.dll`，保留 `UIRoot/` 及包内其他文件。网页使用卫月内置 WebView，不需要外部浏览器或单独启动网页服务。
 
 ## 使用与范围
 
@@ -29,7 +29,7 @@ https://raw.githubusercontent.com/MewDust/Cino/main/pluginmaster.json
 ## 源码与构建
 
 - [DrawPre/](./DrawPre/)：插件源码、项目、测试源码及构建脚本。
-- [DrawPre-0.1.0.10.zip](./DrawPre-0.1.0.10.zip)：编译完成的完整安装包，包含插件、清单、PDB 和说明。
+- [DrawPre-0.1.0.11.zip](./DrawPre-0.1.0.11.zip)：完整安装包，包含插件、清单、网页资源、MIT 授权、PDB 和说明。
 - [根目录 pluginmaster.json](../pluginmaster.json)：唯一的卫月仓库清单，包含两个插件；安装与更新地址固定到对应安装包的 Git 提交。
 
 安装 .NET 10 SDK 和国服卫月开发文件后，在 `DrawPre` 目录运行：

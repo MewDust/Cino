@@ -1,6 +1,6 @@
 <Project Sdk="Dalamud.CN.NET.Sdk/15.0.0">
   <PropertyGroup>
-    <Version>0.1.0.10</Version>
+    <Version>0.1.0.11</Version>
     <AssemblyName>DrawPre</AssemblyName>
     <RootNamespace>DrawPre</RootNamespace>
     <Author>MewDust</Author>
@@ -16,5 +16,6 @@
     <Compile Remove="Tests/**/*.cs" />
     <EmbeddedResource Include="ReplayTimebase.cs" LogicalName="DrawPre.ReplayTimebase.cs" />
     <None Include="DrawPre.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="UIRoot/**/*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

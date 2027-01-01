@@ -15,7 +15,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly CaptureIngress ingress = new();
     private readonly NativeCapture native;
     private readonly Recorder recorder;
-    private readonly MainWindow window;
+    private readonly IPluginUi window;
     private ClockStamp? lastStamp;
     private bool replayLatch;
     private bool disposed;
@@ -38,8 +38,11 @@ public sealed class Plugin : IDalamudPlugin
         var catalog = new ActionCatalog(data);
         recorder = new(objects, () => client.TerritoryType, catalog, ingress, config);
         native = new(interop, ingress, log);
-        window = new(recorder, native, config, () => status, () => lastStamp, Start, Stop, Mark, OpenFolder, SaveConfig,
+        var fallback = new MainWindow(recorder, native, config, () => status, () => lastStamp, Start, Stop, Mark, OpenFolder, SaveConfig,
             GenerateDraft, () => draftStatus, OpenDraftFolder);
+        var controller=new WebUiController(recorder,()=>native.Capabilities,()=>native.Failures,config,()=>status,()=>lastStamp,Start,Stop,Mark,OpenFolder,SaveConfig,
+            GenerateDraft,()=>draftStatus,OpenDraftFolder,()=>ExportRoot);
+        window=PluginUiFactory.Create(pi,controller,fallback,log);
         try
         {
             commands.AddHandler("/drawpre", new CommandInfo(OnCommand)
@@ -49,7 +52,7 @@ public sealed class Plugin : IDalamudPlugin
             pi.UiBuilder.OpenConfigUi += window.Open;
             framework.Update += Update;
         }
-        catch { native.Dispose(); throw; }
+        catch { window.Dispose(); native.Dispose(); throw; }
     }
 
     private string ExportRoot => string.IsNullOrWhiteSpace(config.ExportDirectory)
@@ -202,6 +205,7 @@ public sealed class Plugin : IDalamudPlugin
         pi.UiBuilder.OpenMainUi -= window.Open;
         pi.UiBuilder.OpenConfigUi -= window.Open;
         commands.RemoveHandler("/drawpre");
+        window.Dispose();
         // Disable callbacks before draining the final recording and saving it.
         native.Dispose();
         if (recorder.IsRecording) Finish("插件卸载", lastStamp ?? ReplayClock.Read());

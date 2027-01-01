@@ -8,7 +8,7 @@ namespace DrawPre;
 internal sealed class MainWindow(Recorder recorder, NativeCapture native, Configuration config,
     Func<string> status, Func<ClockStamp?> stamp, Action<string> start, Action stop,
     Action<string> mark, Action folder, Action saveConfig, Action<DraftOptions, string> generateDraft,
-    Func<string> draftStatus, Action draftFolder)
+    Func<string> draftStatus, Action draftFolder) : IPluginUi
 {
     private bool open = true;
     private string label = "ARR";
@@ -23,7 +23,10 @@ internal sealed class MainWindow(Recorder recorder, NativeCapture native, Config
     private string draftRaidwideIds = "";
     private string draftRules = "";
     private bool draftSequential = true;
+    private string recoveryReason = "";
+    public void ShowRecovery(string reason) => recoveryReason = reason;
     public void Open() => open = true;
+    public void Dispose() { }
 
     public void Draw()
     {
@@ -32,6 +35,11 @@ internal sealed class MainWindow(Recorder recorder, NativeCapture native, Config
         if (!ImGui.Begin("DrawPre — ARR 绘制数据记录###DrawPre", ref open)) { ImGui.End(); return; }
         try
         {
+            if (recoveryReason.Length > 0)
+            {
+                ImGui.TextWrapped("网页界面暂不可用，已启用恢复界面：" + recoveryReason);
+                ImGui.Separator();
+            }
             ImGui.TextUnformatted(status());
             var now = stamp();
             ImGui.TextUnformatted(now?.InReplay == true

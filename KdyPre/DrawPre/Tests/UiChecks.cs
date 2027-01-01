@@ -1,0 +1,53 @@
+using DrawPre;
+
+internal static class UiChecks
+{
+    public static void Run()
+    {
+        var checks=0;
+        void Check(bool ok,string why) {checks++;if(!ok)throw new Exception(why);}
+        bool Reject(Action action) {try{action();return false;}catch(InvalidDataException){return true;}}
+        var root=Path.Combine(Path.GetTempPath(),"DrawPre-ui-checks",Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root,"saved"));File.WriteAllText(Path.Combine(root,"saved","session.json"),"{}");
+        var config=new Configuration();var recorder=new Recorder(new EmptyObjects(),()=>1,new TestCatalog(),new CaptureIngress(),config);
+        string? started=null,marked=null;var stops=0;var saves=0;var folders=0;var draftFolders=0;DraftOptions? generated=null;string? input=null;
+        var ui=new WebUiController(recorder,()=>new(){["StartCasting"]="已启用"},()=>0,config,()=>"就绪",()=>null,
+            label=>started=label,()=>stops++,note=>marked=note,()=>folders++,()=>saves++,
+            (draft,source)=>{generated=draft;input=source;},()=>"待生成",()=>draftFolders++,()=>root);
+        var state=WebUiController.Serialize(ui.Invoke("snapshot",new()));
+        Check(state.GetProperty("counts").GetProperty("events").GetInt32()==0,"Empty recorder snapshot must serialize without exposing live objects.");
+        Check(state.TryGetProperty("settings",out var setting)&&!setting.GetProperty("recordPositions").Equals(default),"UI settings must use the camelCase wire contract.");
+        ui.Invoke("start",new(){Text="合成UI记录"});ui.Invoke("mark",new(){Text="分波"});ui.Invoke("stop",new());
+        Check(started=="合成UI记录"&&marked=="分波"&&stops==1,"Start/mark/stop must reach the existing recorder actions.");
+        ui.Invoke("folder",new());ui.Invoke("draftFolder",new());Check(folders==1&&draftFolders==1,"Both folder actions must remain reachable.");
+        ui.Invoke("settings",new(){Settings=new(true,false,true,500,"C:/DrawPre-synthetic-output")});
+        Check(config.AutoStartReplay&&!config.RecordPositions&&config.RecordStatuses&&config.PositionIntervalMs==500&&saves==1,"Settings changes must persist through the plugin callback.");
+        Check(Reject(()=>ui.Invoke("settings",new(){Settings=new(false,true,false,1,"")}))&&saves==1&&config.AutoStartReplay,
+            "Invalid sampling intervals must fail before mutating settings.");
+        var options=new DraftOptions {SkillFilter="900001",SequentialRanges=false,RaidwideRadiusThreshold=35,IncludeMechanicStubs=false};
+        ui.Invoke("draft",new(){Source="C:/DrawPre-synthetic-recording",Draft=options});
+        Check(generated is {SkillFilter:"900001",SequentialRanges:false,RaidwideRadiusThreshold:35,IncludeMechanicStubs:false}&&input=="C:/DrawPre-synthetic-recording", "The draft UI must preserve all generation options.");
+        Check(Reject(()=>ui.Invoke("draft",new(){Draft=options with {RaidwideRadiusThreshold=float.NaN}})),"Invalid geometry limits must not reach draft generation.");
+        Check(Reject(()=>ui.Invoke("navigate",new(){Text="https://example.invalid"})),"The bridge must reject unregistered arbitrary commands.");
+        Check(Reject(()=>ui.Invoke("detail",new(){Sequence=999})),"Expired detail requests must report a clear error.");
+        Check(Reject(()=>ui.Invoke("start",new(){Text=new string('x',161)})),"Input limits must be enforced in C# too.");
+        var recordings=WebUiController.Serialize(ui.Invoke("recordings",new()));
+        Check(recordings.GetArrayLength()==1&&recordings[0].GetProperty("saved").GetBoolean(),"Saved recordings must be selectable without exporting their contents.");
+        var interfaces=WebUiController.Serialize(ui.Invoke("snapshot",new(){Page="interfaces"}));
+        Check(interfaces.GetProperty("data")[0].GetProperty("name").GetString()=="StartCasting","Interface status must be available in the new UI.");
+        var stamp=new ClockStamp(DateTimeOffset.UnixEpoch,0,0,true,false,1,0,1,1,"合成UI记录");
+        recorder.Start(Path.Combine(root,"fixture"),"合成UI记录",stamp,0);
+        var longNote=new string('测',800);
+        for(var i=0;i<610;i++)recorder.Mark(stamp,longNote);
+        var timeline=WebUiController.Serialize(ui.Invoke("snapshot",new(){Page="events"})).GetProperty("data");
+        Check(timeline.GetArrayLength()==600 && timeline[0].GetProperty("sequence").GetInt64()==recorder.EventCount,
+            "The timeline must retain the most recent 600 rows in newest-first order.");
+        Check(timeline[0].GetProperty("note").GetString()!.Length==257 && !timeline[0].TryGetProperty("parameters",out _),
+            "Periodic timeline snapshots must use compact summaries.");
+        var full=WebUiController.Serialize(ui.Invoke("detail",new(){Sequence=recorder.EventCount}));
+        Check(full.GetProperty("note").GetString()==longNote,"On-demand details must retain the complete original event.");
+        recorder.Stop("合成UI检查完成",stamp,0,[]);
+        foreach(var save in recorder.Saves)save.Task.GetAwaiter().GetResult();
+        Console.WriteLine($"{checks} WebUI controller checks passed with synthetic data; no game or recording loaded.");
+    }
+}

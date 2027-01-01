@@ -13,6 +13,7 @@
     <Compile Include="../RangeAnchor.cs" Link="RangeAnchor.cs" />
     <Compile Include="../RangeAssociations.cs" Link="RangeAssociations.cs" />
     <Compile Include="../HelperRoles.cs" Link="HelperRoles.cs" />
+    <Compile Include="../WebUiController.cs" Link="WebUiController.cs" />
     <Compile Include="../KdyDraftPreviews.cs" Link="KdyDraftPreviews.cs" />
     <EmbeddedResource Include="../ReplayTimebase.cs" LogicalName="DrawPre.ReplayTimebase.cs" />
     <Compile Include="../Models.cs" Link="Models.cs" />

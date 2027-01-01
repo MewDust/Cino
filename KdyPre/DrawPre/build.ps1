@@ -18,6 +18,18 @@ foreach ($drawPreFile in @('DrawPre.dll', 'DrawPre.json', 'DrawPre.deps.json', '
 }
 Copy-Item -LiteralPath (Join-Path $drawPreProject 'README.md') -Destination $drawPreStage -Force
 Copy-Item -LiteralPath (Join-Path $drawPreProject 'KDY适配记录.md') -Destination $drawPreStage -Force
+$drawPreWebRoot = Join-Path $drawPreBuild 'UIRoot'
+foreach ($drawPreWebRequired in @('index.html','app.js','app.css','vendor\uimoe\uimoe.css','vendor\uimoe\uimoe.js','vendor\uimoe\svg-B8uUaKcr.js','vendor\uimoe\LICENSE','THIRD-PARTY.md')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $drawPreWebRoot $drawPreWebRequired) -PathType Leaf)) { throw ('WebUI asset missing: ' + $drawPreWebRequired) }
+}
+$drawPreWebStage = Join-Path $drawPreStage 'UIRoot'
+New-Item -ItemType Directory -Path $drawPreWebStage -Force | Out-Null
+Get-ChildItem -LiteralPath $drawPreWebRoot -File -Recurse | ForEach-Object {
+    $drawPreAssetRelative = [IO.Path]::GetRelativePath($drawPreWebRoot, $_.FullName)
+    $drawPreAssetTarget = Join-Path $drawPreWebStage $drawPreAssetRelative
+    New-Item -ItemType Directory -Path ([IO.Path]::GetDirectoryName($drawPreAssetTarget)) -Force | Out-Null
+    Copy-Item -LiteralPath $_.FullName -Destination $drawPreAssetTarget -Force
+}
 $drawPreVersion = (Get-Content -LiteralPath (Join-Path $drawPreBuild 'DrawPre.json') -Raw | ConvertFrom-Json).AssemblyVersion
 $drawPreZip = Join-Path $drawPreDist "DrawPre-$drawPreVersion.zip"
 Compress-Archive -Path (Join-Path $drawPreStage '*') -DestinationPath $drawPreZip -Force
