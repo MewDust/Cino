@@ -24,7 +24,9 @@ internal sealed class WebWindowHost : IPluginUi
         window=provider.CreateWindow(new WebWindowOptions("DrawPre###DrawPreWebUI",new Vector2(1180,790),
             new WindowSizeConstraints {MinimumSize=new(760,560),MaximumSize=new(2400,1800)},"drawpre.dalamud",root)
         {
-            ShowTitleBar=false,ShowBorder=false,TransparentBackground=true,AllowBackgroundBlur=true,
+            // The DOM declares one rounded acrylic region. Avoid a second,
+            // implicit whole-window blur pass underneath that region.
+            ShowTitleBar=false,ShowBorder=false,TransparentBackground=true,AllowBackgroundBlur=false,
             FollowGlobalTheme=false,RememberLayout=true,AllowResize=true,
         });
         try

@@ -37,16 +37,31 @@ internal static class UiChecks
         Check(interfaces.GetProperty("data")[0].GetProperty("name").GetString()=="StartCasting","Interface status must be available in the new UI.");
         var stamp=new ClockStamp(DateTimeOffset.UnixEpoch,0,0,true,false,1,0,1,1,"合成UI记录");
         recorder.Start(Path.Combine(root,"fixture"),"合成UI记录",stamp,0);
+        var firstSessionRevision=WebUiController.Serialize(ui.Invoke("snapshot",new(){Page="events"})).GetProperty("dataRevision").GetString()!;
         var longNote=new string('测',800);
         for(var i=0;i<610;i++)recorder.Mark(stamp,longNote);
-        var timeline=WebUiController.Serialize(ui.Invoke("snapshot",new(){Page="events"})).GetProperty("data");
+        var initialTimeline=WebUiController.Serialize(ui.Invoke("snapshot",new(){Page="events"}));
+        var timeline=initialTimeline.GetProperty("data");
         Check(timeline.GetArrayLength()==600 && timeline[0].GetProperty("sequence").GetInt64()==recorder.EventCount,
             "The timeline must retain the most recent 600 rows in newest-first order.");
         Check(timeline[0].GetProperty("note").GetString()!.Length==257 && !timeline[0].TryGetProperty("parameters",out _),
             "Periodic timeline snapshots must use compact summaries.");
         var full=WebUiController.Serialize(ui.Invoke("detail",new(){Sequence=recorder.EventCount}));
         Check(full.GetProperty("note").GetString()==longNote,"On-demand details must retain the complete original event.");
+        var revision=initialTimeline.GetProperty("dataRevision").GetString()!;
+        var unchanged=WebUiController.Serialize(ui.Invoke("snapshot",new(){Page="events",DataRevision=revision}));
+        Check(unchanged.GetProperty("dataUnchanged").GetBoolean()&&unchanged.GetProperty("data").ValueKind==System.Text.Json.JsonValueKind.Null,
+            "Unchanged evidence must not be copied or serialized again for conditional UI polls.");
+        recorder.Mark(stamp,"新线索");
+        var changed=WebUiController.Serialize(ui.Invoke("snapshot",new(){Page="events",DataRevision=revision}));
+        Check(!changed.GetProperty("dataUnchanged").GetBoolean()&&changed.GetProperty("data")[0].GetProperty("note").GetString()=="新线索",
+            "Conditional polling must deliver the newest evidence when the recording changes.");
         recorder.Stop("合成UI检查完成",stamp,0,[]);
+        recorder.Start(Path.Combine(root,"fixture"),"新合成记录",stamp,0);
+        var nextSession=WebUiController.Serialize(ui.Invoke("snapshot",new(){Page="events",DataRevision=firstSessionRevision}));
+        Check(!nextSession.GetProperty("dataUnchanged").GetBoolean()&&nextSession.GetProperty("data").GetArrayLength()>0,
+            "A session change must invalidate the UI revision even when event counts reset.");
+        recorder.Stop("检查完成",stamp,0,[]);
         foreach(var save in recorder.Saves)save.Task.GetAwaiter().GetResult();
         Console.WriteLine($"{checks} WebUI controller checks passed with synthetic data; no game or recording loaded.");
     }

@@ -54,9 +54,9 @@ internal sealed class Recorder
     public EObjDraft[] EObjSnapshot() => draft.EObjSnapshot();
     private long nextHelperSnapshot;
     private HelperRoleSummary[] helperSnapshot=[];
-    public HelperRoleSummary[] HelperSnapshot()
+    public HelperRoleSummary[] HelperSnapshot(bool refresh=false)
     {
-        if(Environment.TickCount64>=nextHelperSnapshot)
+        if(refresh||Environment.TickCount64>=nextHelperSnapshot)
         { nextHelperSnapshot=Environment.TickCount64+1000; helperSnapshot=draft.Snapshot(IsRecording).Helpers; }
         return helperSnapshot;
     }

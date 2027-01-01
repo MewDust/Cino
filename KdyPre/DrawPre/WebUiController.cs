@@ -7,6 +7,7 @@ internal sealed record UiCommand
     public string Page { get; init; }="overview";
     public string Text { get; init; }="";
     public string Source { get; init; }="";
+    public string DataRevision { get; init; }="";
     public long Sequence { get; init; }
     public DraftOptions? Draft { get; init; }
     public UiSettings? Settings { get; init; }
@@ -25,7 +26,7 @@ internal sealed class WebUiController(Recorder recorder,Func<Dictionary<string,s
     {
         switch(command)
         {
-            case "snapshot": return Snapshot(request.Page);
+            case "snapshot": return Snapshot(request.Page,request.DataRevision);
             case "detail": return recorder.Recent.FirstOrDefault(e=>e.Sequence==request.Sequence)
                 ?? throw new InvalidDataException("此事件已移出界面缓存，完整数据可在 events.jsonl 中查看。");
             case "start": start(Text(request.Text,160,"记录标题")); break;
@@ -62,10 +63,15 @@ internal sealed class WebUiController(Recorder recorder,Func<Dictionary<string,s
         return value;
     }
 
-    private object Snapshot(string page)
+    private object Snapshot(string page,string? knownRevision)
     {
         var now=stamp();
-        object? data=page switch
+        // EventCount changes whenever recorded evidence changes. LastDirectory
+        // distinguishes new sessions even when their event counts happen to match.
+        var conditional=page is "skills" or "events" or "mechanics" or "helpers" or "eobjs";
+        var dataRevision=conditional?$"{page}:{recorder.LastDirectory}:{recorder.EventCount}":"";
+        var dataUnchanged=conditional&&knownRevision==dataRevision;
+        object? data=dataUnchanged?null:page switch
         {
             "skills" => recorder.Skills.OrderBy(s=>s.Action.Id).ToArray(),
             "events" or "mechanics" => recorder.Recent.Where(e=>page=="events" || e.Type=="TargetIcon" || e.Type.StartsWith("Tether",StringComparison.Ordinal) ||
@@ -76,7 +82,7 @@ internal sealed class WebUiController(Recorder recorder,Func<Dictionary<string,s
                     source=e.Source==null?null:new {e.Source.Name,e.Source.DataId},
                     target=e.Target==null?null:new {e.Target.Name,e.Target.DataId},
                     note=e.Note is {Length:>256}?e.Note[..256]+"…":e.Note,e.Environment}).ToArray(),
-            "helpers" => recorder.HelperSnapshot(),
+            "helpers" => recorder.HelperSnapshot(refresh:true),
             "eobjs" => recorder.EObjSnapshot(),
             "interfaces" => capabilities().Select(kv=>new {name=kv.Key,state=kv.Value}).ToArray(),
             _ => null,
@@ -89,7 +95,7 @@ internal sealed class WebUiController(Recorder recorder,Func<Dictionary<string,s
                 draftSkills=recorder.DraftSkillCount,eobjs=recorder.DraftEObjCount,mechanics=recorder.DraftMechanicCount},
             settings=new UiSettings(config.AutoStartReplay,config.RecordPositions,config.RecordStatuses,config.PositionIntervalMs,config.ExportDirectory),
             recent=page=="overview" ? recorder.Recent.Take(6).Select(e=>new {e.Sequence,e.ReplayMs,e.Type,id=e.Action?.Id??e.Id,name=e.Action?.NameZh??e.Note??""}).ToArray() : null,
-            page,data };
+            page,data,dataRevision,dataUnchanged };
     }
 
     private object Recordings()

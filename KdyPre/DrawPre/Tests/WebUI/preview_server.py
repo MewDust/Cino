@@ -6,9 +6,10 @@ from pathlib import Path
 
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--port',type=int,default=18766)
+parser.add_argument('--ui-root',type=Path,help='Optional extracted release UIRoot for before/after comparisons.')
 args=parser.parse_args()
 fixture=Path(__file__).resolve().parent
-root=fixture.parent.parent/'UIRoot'
+root=args.ui_root.resolve() if args.ui_root else fixture.parent.parent/'UIRoot'
 
 
 class Preview(SimpleHTTPRequestHandler):

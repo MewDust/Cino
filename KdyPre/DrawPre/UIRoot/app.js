@@ -2,7 +2,8 @@ import './vendor/uimoe/uimoe.js';
 
 const $ = id => document.getElementById(id);
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const number = value => value == null || !Number.isFinite(Number(value)) ? '—' : Number(value).toLocaleString('zh-CN', {maximumFractionDigits:3});
+const numberFormat=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:3});
+const number = value => value == null || !Number.isFinite(Number(value)) ? '—' : numberFormat.format(Number(value));
 const time = ms => ms == null || !Number.isFinite(Number(ms)) ? '—' : `${String(Math.floor(ms / 60000)).padStart(2,'0')}:${(ms / 1000 % 60).toFixed(3).padStart(6,'0')}`;
 const hex = value => value == null ? '' : `0x${Number(value).toString(16).toUpperCase()}`;
 const distinct = (values, fallback) => [...new Set(values?.length ? values : fallback == null ? [] : [fallback])].map(number).join(' / ') || '—';
@@ -32,6 +33,22 @@ const pages = {
 const typeNames = {StartCasting:'技能读条',ActionEffect:'技能结算',TargetIcon:'头标点名',Tether:'建立连线',TetherRemove:'撤销连线',EnvControl:'环境信号',SessionStart:'开始记录',SessionStop:'停止记录',ReplayContext:'回放上下文',CastCancel:'取消读条',EntityUpdate:'实体变化',EntitySpawnObserved:'实体出现',EntityDespawnObserved:'实体消失',NpcSpawnPacket:'NPC 生成',EObjSpawnPacket:'EObj 生成',EObjSpawnObserved:'EObj 出现',EObjStateChanged:'EObj 状态变化',StatusAddObserved:'状态增加',StatusRemoveObserved:'状态移除',StatusRefreshObserved:'状态刷新'};
 let page='overview', snapshot=null, rows=[], filtered=[], tablePage=0, detail=null, returnFocus=null, busy=false, initializedSettings=false, connected=false, stopped=false, toastTimer;
 const pageSize=35;
+const markupCache=new Map();
+const setText=(id,value)=>{const el=$(id),text=String(value??'');if(el.textContent!==text)el.textContent=text;};
+const setClass=(id,name,on)=>{const el=$(id);if(el.classList.contains(name)!==!!on)el.classList.toggle(name,!!on);};
+const setDisabled=(id,on)=>{const el=$(id);if(el.disabled!==!!on)el.disabled=!!on;};
+const setHidden=(id,on)=>{const el=$(id);if(el.hidden!==!!on)el.hidden=!!on;};
+function setMarkup(id,markup){if(markupCache.get(id)!==markup){markupCache.set(id,markup);$(id).innerHTML=markup;}}
+let scrollingUntil=0,scrollIdleTimer,pendingSnapshot=null,pollQueued=false;
+const isScrolling=()=>performance.now()<scrollingUntil;
+document.addEventListener('scroll',()=>{
+  scrollingUntil=performance.now()+180;
+  clearTimeout(scrollIdleTimer);
+  scrollIdleTimer=setTimeout(()=>{
+    if(pendingSnapshot){const data=pendingSnapshot;pendingSnapshot=null;applySnapshot(data);}
+    poll();
+  },200);
+},{capture:true,passive:true});
 // The acrylic region is the fixed rounded shell, never a moving table/card.
 let regionRefreshPending=false;
 function refreshGlassRegion(){
@@ -66,7 +83,7 @@ $('navigation').innerHTML=navHtml();
 
 function navigate(next) {
   if (!pages[next]) return;
-  page=next; tablePage=0; $('search').value='';
+  page=next;tableRevision='';tableSignature='';pendingSnapshot=null;tablePage=0;$('search').value='';
   $('navigation').innerHTML=navHtml();
   $('page-title').innerHTML=`${escape(pages[page][0])}<span>✧</span>`;
   $('page-kicker').textContent=`WORKSPACE / ${pages[page][1]}`;
@@ -114,47 +131,65 @@ async function run(command,payload,button) {
 }
 let polling=false;
 let tableSignature='';
+let tableRevision='';
+function applySnapshot(data,force=false){
+  if(data.page!==page)return;
+  pendingSnapshot=null;
+  snapshot=data;renderSnapshot(data);
+  if(!['overview','draft','settings'].includes(page)&&!data.dataUnchanged){
+    const signature=data.dataRevision||page+JSON.stringify(data.data);
+    if(force||signature!==tableSignature){
+      tableSignature=signature;rows=Array.isArray(data.data)?data.data:[];searchTextCache=new WeakMap();renderTable();
+    }
+    tableRevision=data.dataRevision??'';
+  }
+}
 async function poll(force=false) {
-  if(polling||stopped||(!force&&document.hidden))return;
+  if(polling){if(force)pollQueued=true;return;}
+  if(stopped||(!force&&(document.hidden||isScrolling())))return;
   const host=window.dalamud?.window?.getSnapshot?.();
   if(!force&&host&&(!host.isOpen||host.isHidden))return;
-  if(!window.dalamud?.invoke){$('connection').innerHTML='<i></i>等待游戏连接';$('connection').classList.add('offline');return;}
+  if(!window.dalamud?.invoke){setMarkup('connection','<i></i>等待游戏连接');setClass('connection','offline',true);return;}
   polling=true;
   try {
     const requestedPage=page;
-    const data=await invoke('snapshot',{page:requestedPage});
-    connected=true;$('connection').innerHTML='<i></i>已连接';$('connection').classList.remove('offline');
-    snapshot=data;renderSnapshot(data);
-    if(requestedPage===page && data.page===page && !['overview','draft','settings'].includes(page)){
-      const signature=page+JSON.stringify(data.data);
-      if(force||signature!==tableSignature){tableSignature=signature;rows=Array.isArray(data.data)?data.data:[];renderTable();}
-    }
-    $('error-banner').hidden=true;
-  } catch(error){connected=false;$('connection').innerHTML='<i></i>连接中断';$('connection').classList.add('offline');$('error-banner').textContent=error.message;$('error-banner').hidden=false;}
-  finally{polling=false;}
+    const data=await invoke('snapshot',{page:requestedPage,dataRevision:tableRevision});
+    connected=true;setMarkup('connection','<i></i>已连接');setClass('connection','offline',false);
+    if(requestedPage===page){if(!force&&isScrolling())pendingSnapshot=data;else applySnapshot(data,force);}
+    setHidden('error-banner',true);
+  } catch(error){connected=false;setMarkup('connection','<i></i>连接中断');setClass('connection','offline',true);setText('error-banner',error.message);setHidden('error-banner',false);}
+  finally{polling=false;if(pollQueued){pollQueued=false;queueMicrotask(()=>poll(true));}}
 }
-setInterval(()=>poll(),850);
+setInterval(()=>poll(),1000);
 window.addEventListener('beforeunload',()=>{stopped=true;});
 
 function renderSnapshot(data) {
   const c=data.counts??{},p=data.playback??{};
-  $('version').textContent=`DrawPre ${data.version??''}`;
-  const counter=$('hero-event-counter');
-  if(counter.getAttribute('value')!==String(c.events??0))counter.setAttribute('value',String(c.events??0));
-  $('capture-status').textContent=data.status??'';$('footer-status').textContent=data.status??'已连接';
-  $('footer-dot').style.background=data.isRecording?'var(--moe-danger-deep)':'var(--moe-mint-deep)';
-  $('playback-badge').textContent=p.inReplay?`${p.paused?'Ⅱ 暂停':'▷ 播放'} ${time(p.replayMs)} · ${number(p.speed)}×`:'等待 ARR 回放';
-  $('playback-badge').classList.toggle('playing',p.inReplay);
-  $('recording-state').textContent=data.isRecording?'● 记录中':'准备就绪';$('recording-state').classList.toggle('recording',data.isRecording);
-  for(const id of ['record-toggle','hero-record-toggle']){const toggle=$(id);toggle.textContent=data.isRecording?'■ 停止并保存':'● 开始记录';toggle.classList.toggle('stop',data.isRecording);}
-  $('add-mark').disabled=!data.isRecording;$('session-label').disabled=data.isRecording;
-  $('capture-health').textContent=c.dropped||c.failures?`丢失 ${number(c.dropped)} · 异常 ${number(c.failures)}`:'采集状态正常';
-  $('capture-health').classList.toggle('warning',!!(c.dropped||c.failures));
-  $('stats').innerHTML=[['事件线索',c.events,'events','按顺序保存采集事件'],['非玩家技能',c.skills,'skills','数字 ID 与中文名称'],['场上实体',c.live,'eobjs',`累计 ${number(c.entities)} 份实体记录`],['机制变体',c.mechanics,'helpers',`EObj 类型 ${number(c.eobjs)}`]].map(([label,value,i,sub])=>`<div class="moe-card stat-card"><div class="stat-top"><span>${label}</span><span class="stat-symbol">${icons[i]}</span></div><div class="stat-number">${number(value??0)}</div><div class="stat-bottom">${escape(sub)}</div></div>`).join('');
-  if(data.recent?.length)$('recent-events').innerHTML=data.recent.map(e=>`<div class="recent-row"><span class="recent-icon">${e.type==='StartCasting'?'✧':e.type==='ActionEffect'?'◇':'·'}</span><div class="recent-body"><strong>${escape(e.name||typeNames[e.type]||e.type)}</strong><small>${escape(typeNames[e.type]||e.type)}${e.id!=null?' · '+escape(e.id):''}</small></div><time>${time(e.replayMs)}</time></div>`).join('');
-  else if(page==='overview')$('recent-events').innerHTML='<div class="recent-empty"><span>✧</span><div>新线索会出现在这里</div><small>先播放一场回放，再开始记录吧。</small></div>';
-  $('draft-status').textContent=data.draftStatus??'';
-  if(!initializedSettings && data.settings){fillSettings(data.settings);initializedSettings=true;}
+  setText('version',`DrawPre ${data.version??''}`);
+  setText('footer-status',data.status??'已连接');
+  setClass('footer-dot','recording',data.isRecording);
+  setText('playback-badge',p.inReplay?`${p.paused?'Ⅱ 暂停':'▷ 播放'} ${time(p.replayMs)} · ${number(p.speed)}×`:'等待 ARR 回放');
+  setClass('playback-badge','playing',p.inReplay);
+  if(page==='interfaces')setText('table-hint',`原生异常 ${number(c.nativeFailures??0)} · 本场异常 ${number(c.failures??0)}`);
+  if(page==='overview'){
+    const counter=$('hero-event-counter');
+    if(counter.getAttribute('value')!==String(c.events??0))counter.setAttribute('value',String(c.events??0));
+    setText('capture-status',data.status);
+    setText('recording-state',data.isRecording?'● 记录中':'准备就绪');setClass('recording-state','recording',data.isRecording);
+    for(const id of ['record-toggle','hero-record-toggle']){setText(id,data.isRecording?'■ 停止并保存':'● 开始记录');setClass(id,'stop',data.isRecording);}
+    setDisabled('add-mark',!data.isRecording);setDisabled('session-label',data.isRecording);
+    setText('capture-health',c.dropped||c.failures?`丢失 ${number(c.dropped)} · 异常 ${number(c.failures)}`:'采集状态正常');
+    setClass('capture-health','warning',!!(c.dropped||c.failures));
+    setMarkup('stats',[
+      ['事件线索','events','events','按顺序保存采集事件'],['非玩家技能','skills','skills','数字 ID 与中文名称'],
+      ['场上实体','live','eobjs','累计 0 份实体记录'],['机制变体','mechanics','helpers','EObj 类型 0']
+    ].map(([label,key,i,sub])=>`<div class="moe-card stat-card"><div class="stat-top"><span>${label}</span><span class="stat-symbol">${icons[i]}</span></div><div class="stat-number" id="stat-${key}">0</div><div class="stat-bottom" id="stat-note-${key}">${sub}</div></div>`).join(''));
+    for(const key of ['events','skills','live','mechanics'])setText(`stat-${key}`,number(c[key]??0));
+    setText('stat-note-live',`累计 ${number(c.entities)} 份实体记录`);setText('stat-note-mechanics',`EObj 类型 ${number(c.eobjs)}`);
+    setMarkup('recent-events',data.recent?.length?data.recent.map(e=>`<div class="recent-row"><span class="recent-icon">${e.type==='StartCasting'?'✧':e.type==='ActionEffect'?'◇':'·'}</span><div class="recent-body"><strong>${escape(e.name||typeNames[e.type]||e.type)}</strong><small>${escape(typeNames[e.type]||e.type)}${e.id!=null?' · '+escape(e.id):''}</small></div><time>${time(e.replayMs)}</time></div>`).join(''):'<div class="recent-empty"><span>✧</span><div>新线索会出现在这里</div><small>先播放一场回放，再开始记录吧。</small></div>');
+  }
+  if(page==='draft')setText('draft-status',data.draftStatus);
+  if(page==='settings'&&!initializedSettings&&data.settings){fillSettings(data.settings);initializedSettings=true;}
 }
 const cell=(title,sub='')=>`<div class="cell-title">${escape(title??'—')}</div>${sub?`<div class="cell-sub">${escape(sub)}</div>`:''}`;
 const tag=(label,type='')=>`<span class="tag ${type}">${escape(label??'—')}</span>`;
@@ -179,18 +214,24 @@ function matchesEvent(row) {
   const filter=$('event-filter').value;
   return filter==='all'||filter==='casts'&&['StartCasting','ActionEffect','CastCancel'].includes(row.type)||filter==='markers'&&(row.type==='TargetIcon'||row.type.startsWith('Tether'))||filter==='statuses'&&row.type.startsWith('Status')||filter==='entities'&&(row.entity||row.type==='EnvControl');
 }
+let searchTextCache=new WeakMap(),tableHeaderPage='',tableBodyMarkup='';
+function searchText(row){
+  if(!searchTextCache.has(row))searchTextCache.set(row,(JSON.stringify(row)+' '+hex(row.action?.id??row.id??row.dataId??row.object?.dataId)).toLowerCase());
+  return searchTextCache.get(row);
+}
 function renderTable() {
   const query=$('search').value.trim().toLowerCase();
-  filtered=rows.filter(row=>(!['events','mechanics'].includes(page)||matchesEvent(row))&&(!query||(JSON.stringify(row)+' '+hex(row.action?.id??row.id??row.dataId??row.object?.dataId)).toLowerCase().includes(query)));
+  filtered=rows.filter(row=>(!['events','mechanics'].includes(page)||matchesEvent(row))&&(!query||searchText(row).includes(query)));
   const total=Math.max(1,Math.ceil(filtered.length/pageSize));tablePage=Math.min(tablePage,total-1);
   const shown=filtered.slice(tablePage*pageSize,(tablePage+1)*pageSize);
-  $('data-title').textContent=pages[page][0];$('row-count').textContent=`${number(filtered.length)} 项`;
-  $('table-hint').textContent=page==='helpers'?'作用来自本场关联证据；未知作用不根据名称或位置接近猜测。':page==='eobjs'?'范围来自关联技能；物件判定圈与模型缩放不等于 AOE 尺寸。':page==='skills'?'长、宽、半径均为米；扇形角度为全角。客户端几何属于候选，详情保留原始依据。':page==='interfaces'?`原生异常 ${number(snapshot?.counts?.nativeFailures??0)} · 本场异常 ${number(snapshot?.counts?.failures??0)}`:'仅显示本场最近 600 条。完整时间线保存在 events.jsonl。';
-  $('data-table').querySelector('thead').innerHTML=`<tr>${headers().map(h=>`<th scope="col">${h}</th>`).join('')}<th scope="col">详情</th></tr>`;
-  $('data-table').querySelector('tbody').innerHTML=shown.map((row,index)=>`<tr>${rowValues(row).map(c=>`<td>${c}</td>`).join('')}<td><button class="text-button" data-detail="${index}" aria-label="查看第 ${tablePage*pageSize+index+1} 项详情">查看 ↗</button></td></tr>`).join('');
-  $('table-empty').hidden=filtered.length>0;$('data-table').hidden=filtered.length===0;
-  $('table-total').textContent=`${tablePage*pageSize+(filtered.length?1:0)}—${Math.min((tablePage+1)*pageSize,filtered.length)} / ${filtered.length}`;
-  $('pagination').textContent=`${tablePage+1} / ${total}`;$('previous-page').disabled=tablePage===0;$('next-page').disabled=tablePage>=total-1;
+  setText('data-title',pages[page][0]);setText('row-count',`${number(filtered.length)} 项`);
+  setText('table-hint',page==='helpers'?'作用来自本场关联证据；未知作用不根据名称或位置接近猜测。':page==='eobjs'?'范围来自关联技能；物件判定圈与模型缩放不等于 AOE 尺寸。':page==='skills'?'长、宽、半径均为米；扇形角度为全角。客户端几何属于候选，详情保留原始依据。':page==='interfaces'?`原生异常 ${number(snapshot?.counts?.nativeFailures??0)} · 本场异常 ${number(snapshot?.counts?.failures??0)}`:'仅显示本场最近 600 条。完整时间线保存在 events.jsonl。');
+  if(tableHeaderPage!==page){tableHeaderPage=page;$('data-table').querySelector('thead').innerHTML=`<tr>${headers().map(h=>`<th scope="col">${h}</th>`).join('')}<th scope="col">详情</th></tr>`;}
+  const body=shown.map((row,index)=>`<tr>${rowValues(row).map(c=>`<td>${c}</td>`).join('')}<td><button class="text-button" data-detail="${index}" aria-label="查看第 ${tablePage*pageSize+index+1} 项详情">查看 ↗</button></td></tr>`).join('');
+  if(tableBodyMarkup!==body){tableBodyMarkup=body;$('data-table').querySelector('tbody').innerHTML=body;}
+  setHidden('table-empty',filtered.length>0);setHidden('data-table',filtered.length===0);
+  setText('table-total',`${tablePage*pageSize+(filtered.length?1:0)}—${Math.min((tablePage+1)*pageSize,filtered.length)} / ${filtered.length}`);
+  setText('pagination',`${tablePage+1} / ${total}`);setDisabled('previous-page',tablePage===0);setDisabled('next-page',tablePage>=total-1);
 }
 $('search').addEventListener('input',()=>{tablePage=0;renderTable();});
 $('event-filter').addEventListener('change',()=>{tablePage=0;renderTable();});
