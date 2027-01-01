@@ -26,8 +26,8 @@
     "Author": "MewDust",
     "Name": "DrawPre",
     "InternalName": "DrawPre",
-    "AssemblyVersion": "0.1.0.14",
-    "Description": "uimoe毛玻璃游戏内UI，左侧导航外支持拖动窗口，保留控件交互及透明圆角；记录ARR机制并生成KDY草稿。",
+    "AssemblyVersion": "0.1.0.15",
+    "Description": "优化毛玻璃页面上下滚动：保留单层原生模糊，减少重复传输和重绘，滚动时暂缓界面刷新；记录ARR机制并生成KDY草稿。",
     "Punchline": "ARR 绘制开发数据记录器",
     "ApplicableVersion": "any",
     "DalamudApiLevel": 15,
@@ -43,9 +43,9 @@
     "IsHide": false,
     "IsTestingExclusive": false,
     "RepoUrl": "https://github.com/MewDust/Cino/tree/main/KdyPre",
-    "DownloadLinkInstall": "https://raw.githubusercontent.com/MewDust/Cino/c8da650b753415f1dc7b65bdd2efb553195cfee7/KdyPre/DrawPre-0.1.0.14.zip",
-    "DownloadLinkTesting": "https://raw.githubusercontent.com/MewDust/Cino/c8da650b753415f1dc7b65bdd2efb553195cfee7/KdyPre/DrawPre-0.1.0.14.zip",
-    "DownloadLinkUpdate": "https://raw.githubusercontent.com/MewDust/Cino/c8da650b753415f1dc7b65bdd2efb553195cfee7/KdyPre/DrawPre-0.1.0.14.zip",
-    "LastUpdate": "1798793634"
+    "DownloadLinkInstall": "https://raw.githubusercontent.com/MewDust/Cino/3deb08d716265ff3a39f5bb6b62354653bf30418/KdyPre/DrawPre-0.1.0.15.zip",
+    "DownloadLinkTesting": "https://raw.githubusercontent.com/MewDust/Cino/3deb08d716265ff3a39f5bb6b62354653bf30418/KdyPre/DrawPre-0.1.0.15.zip",
+    "DownloadLinkUpdate": "https://raw.githubusercontent.com/MewDust/Cino/3deb08d716265ff3a39f5bb6b62354653bf30418/KdyPre/DrawPre-0.1.0.15.zip",
+    "LastUpdate": "1798795794"
   }
 ]
