@@ -26,8 +26,8 @@
     "Author": "MewDust",
     "Name": "DrawPre",
     "InternalName": "DrawPre",
-    "AssemblyVersion": "0.1.0.21",
-    "Description": "记录和草稿默认使用副本中文名，同名加序号；后台自动清理超过7天未更新的数据，保护进行中任务；修复同位helper对象朝向重叠造成的后方范围缺失。",
+    "AssemblyVersion": "0.1.0.22",
+    "Description": "通用学习步进地火路径及实际格数，提前显示后按判定逐格销毁；记录地图/天气，同地图天气变化才分P，全程无变化则不分P；保留普通分波、中文命名与7天后台清理。",
     "Punchline": "ARR 绘制开发数据记录器",
     "ApplicableVersion": "any",
     "DalamudApiLevel": 15,
@@ -43,9 +43,9 @@
     "IsHide": false,
     "IsTestingExclusive": false,
     "RepoUrl": "https://github.com/MewDust/Cino/tree/main/KdyPre",
-    "DownloadLinkInstall": "https://raw.githubusercontent.com/MewDust/Cino/cb8b9943dc27ca944aa10a9be9fb7a350de53619/KdyPre/DrawPre-0.1.0.21.zip",
-    "DownloadLinkTesting": "https://raw.githubusercontent.com/MewDust/Cino/cb8b9943dc27ca944aa10a9be9fb7a350de53619/KdyPre/DrawPre-0.1.0.21.zip",
-    "DownloadLinkUpdate": "https://raw.githubusercontent.com/MewDust/Cino/cb8b9943dc27ca944aa10a9be9fb7a350de53619/KdyPre/DrawPre-0.1.0.21.zip",
-    "LastUpdate": "1798810640"
+    "DownloadLinkInstall": "https://raw.githubusercontent.com/MewDust/Cino/8b8d95d4f67e163104cb89aae352144f7a2b57b6/KdyPre/DrawPre-0.1.0.22.zip",
+    "DownloadLinkTesting": "https://raw.githubusercontent.com/MewDust/Cino/8b8d95d4f67e163104cb89aae352144f7a2b57b6/KdyPre/DrawPre-0.1.0.22.zip",
+    "DownloadLinkUpdate": "https://raw.githubusercontent.com/MewDust/Cino/8b8d95d4f67e163104cb89aae352144f7a2b57b6/KdyPre/DrawPre-0.1.0.22.zip",
+    "LastUpdate": "1798813342"
   }
 ]
