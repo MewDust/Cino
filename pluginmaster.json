@@ -26,8 +26,8 @@
     "Author": "MewDust",
     "Name": "DrawPre",
     "InternalName": "DrawPre",
-    "AssemblyVersion": "0.1.0.19",
-    "Description": "补齐uimoe爱心星光按钮特效；新增清空当前记录，停止采集并重置本场缓存，保留已写入文件。支持后台预热UI及ARR机制记录/KDY草稿生成。",
+    "AssemblyVersion": "0.1.0.20",
+    "Description": "修复环境完整State/局部Flag适配与短读条交接；补充按本场方向头标和稳定序列逐轮显示的旋转范围候选。支持ARR记录和KDY草稿生成。",
     "Punchline": "ARR 绘制开发数据记录器",
     "ApplicableVersion": "any",
     "DalamudApiLevel": 15,
@@ -43,9 +43,9 @@
     "IsHide": false,
     "IsTestingExclusive": false,
     "RepoUrl": "https://github.com/MewDust/Cino/tree/main/KdyPre",
-    "DownloadLinkInstall": "https://raw.githubusercontent.com/MewDust/Cino/0a9b50da44cc8ffd5dc502f0197ea92e1a3f66a6/KdyPre/DrawPre-0.1.0.19.zip",
-    "DownloadLinkTesting": "https://raw.githubusercontent.com/MewDust/Cino/0a9b50da44cc8ffd5dc502f0197ea92e1a3f66a6/KdyPre/DrawPre-0.1.0.19.zip",
-    "DownloadLinkUpdate": "https://raw.githubusercontent.com/MewDust/Cino/0a9b50da44cc8ffd5dc502f0197ea92e1a3f66a6/KdyPre/DrawPre-0.1.0.19.zip",
-    "LastUpdate": "1798806655"
+    "DownloadLinkInstall": "https://raw.githubusercontent.com/MewDust/Cino/6fdd75989cf24557a81bac1306f516abd6b36814/KdyPre/DrawPre-0.1.0.20.zip",
+    "DownloadLinkTesting": "https://raw.githubusercontent.com/MewDust/Cino/6fdd75989cf24557a81bac1306f516abd6b36814/KdyPre/DrawPre-0.1.0.20.zip",
+    "DownloadLinkUpdate": "https://raw.githubusercontent.com/MewDust/Cino/6fdd75989cf24557a81bac1306f516abd6b36814/KdyPre/DrawPre-0.1.0.20.zip",
+    "LastUpdate": "1798808320"
   }
 ]
