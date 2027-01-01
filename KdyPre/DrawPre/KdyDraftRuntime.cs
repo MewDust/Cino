@@ -15,14 +15,16 @@ public static partial class KdyDraftGenerator
             var a=plans[i]; var b=plans[j];
             if(!a.HasDrawing || !b.HasDrawing || a.DrawType!=b.DrawType || a.Radius!=b.Radius || a.Width!=b.Width || a.Length!=b.Length
                 || a.InnerRadius!=b.InnerRadius || a.AngleDegrees!=b.AngleDegrees || a.Anchor!=b.Anchor
-                || a.SnapshotPosition!=b.SnapshotPosition || a.FollowOwnerRotation!=b.FollowOwnerRotation) continue;
+                || a.SnapshotPosition!=b.SnapshotPosition || a.FacingMode!=b.FacingMode
+                || a.RotationOffsetDegrees!=b.RotationOffsetDegrees || a.Offset!=b.Offset) continue;
             if(!a.Evidence.SourceDataIds.Intersect(b.Evidence.SourceDataIds).Any()) continue;
             if(!a.Evidence.Windows.Any(x=>b.Evidence.Windows.Any(y=>x.Segment==y.Segment &&
                 Math.Abs(x.StartMs-y.StartMs)<=500 && Math.Abs(x.EndMs-y.EndMs)>=250 && Math.Abs(x.EndMs-y.EndMs)<=30000))) continue;
             var ar=Root(a.Evidence.Action.Id); var br=Root(b.Evidence.Action.Id);
             parent[Math.Max(ar,br)]=Math.Min(ar,br);
         }
-        return parent.Keys.ToDictionary(id=>id,id=>"Wave_"+Root(id));
+        var byId=plans.ToDictionary(p=>p.Evidence.Action.Id);
+        return parent.Keys.ToDictionary(id=>id,id=>string.IsNullOrWhiteSpace(byId[id].WaveGroup) ? "Wave_"+Root(id) : "Manual_"+byId[id].WaveGroup!.Trim());
     }
 
     private static EObjPlan[] EObjPlans(DraftSession session,DraftOptions options) => session.EObjs.Select(e=>
@@ -34,7 +36,8 @@ public static partial class KdyDraftGenerator
         // A DataId with different associated geometries is left as TODO instead of choosing one arbitrarily.
         if(candidates.Any(r=>r.Action.CastType!=action.CastType)) return new EObjPlan(e,null,true,[]);
         // EObj remains bound to its own lifecycle; only geometry corrections are shared.
-        var eobjOptions=options with { SkillRules=options.SkillRules.Select(r=>r with { Anchor="Source",SnapshotPosition=false,FollowOwnerRotation=false }).ToArray() };
+        var eobjOptions=options with { SkillRules=options.SkillRules.Select(r=>r with { Anchor="Source",SnapshotPosition=false,FollowOwnerRotation=false,
+            FacingMode="Cast",RotationOffsetDegrees=0,Offset=null,WaveGroup=null }).ToArray() };
         var p=Plan(new DraftSkill { Action=action,Casts=1,Anchors=["Source"],Shapes=candidates.Select(r=>r.Range).ToArray() },eobjOptions);
         return new EObjPlan(e,p,candidates.All(r=>!r.DirectAssociation),
             candidates.Where(r=>r.ActiveState.HasValue).Select(r=>r.ActiveState!.Value).Distinct().Order().ToArray());
@@ -45,11 +48,12 @@ public static partial class KdyDraftGenerator
         b.AppendLine("    [UserSetting(\"分波显示：同组先显示最早结束的一波\")]");
         b.AppendLine($"    public bool SequentialRanges {{ get; set; }} = {(options.SequentialRanges?"true":"false")};");
         b.AppendLine("    [UserSetting(\"同波次读条结束时间容差（毫秒）\")] public int WaveToleranceMs { get; set; } = 150;");
+        b.AppendLine("    [UserSetting(\"自动波次批次：起读时间窗口（毫秒）\")] public int WaveBatchWindowMs { get; set; } = 500;");
         b.AppendLine("    [UserSetting(\"启用直接关联的EObj范围候选\")] public bool EnableEObjRanges { get; set; } = true;");
         b.AppendLine("    [UserSetting(\"启用仅空间邻近关联的EObj范围（需先确认）\")] public bool EnableSpatialEObjRanges { get; set; } = false;");
         b.AppendLine("    private string _frameHandle = \"\";");
         b.AppendLine("    private double _lastNow = double.NaN;");
-        b.AppendLine("    private sealed class PendingAoe { public string Name; public string Group; public double End; public Action<int> Send; public bool Visible; }");
+        b.AppendLine("    private sealed class PendingAoe { public string Name; public string BaseGroup; public string Group; public double BatchStart; public double End; public Action<int> Send; public bool Visible; }");
         b.AppendLine("    private readonly Dictionary<(ulong Source, uint Action), PendingAoe> _pending = new();");
         b.AppendLine("    private readonly Dictionary<ulong, string> _eobjDraws = new();");
         b.AppendLine("    private readonly HashSet<ulong> _endedEobjs = new();");
@@ -84,14 +88,29 @@ public static partial class KdyDraftGenerator
 
     private static bool TrySnapshotPosition(ScriptAccessory accessory, ulong id, out Vector3 position)
     {
+        if (id == 0 || id == 0xE0000000) { position = default; return false; }
         foreach (var obj in accessory.Data.Objects)
         {
+            if (obj.Address == 0) continue;
             if (obj.GameObjectId != id && obj.EntityId != id) continue;
             position = obj.Position;
             return float.IsFinite(position.X) && float.IsFinite(position.Y) && float.IsFinite(position.Z);
         }
         position = default;
         return false;
+    }
+
+    private static bool TrySnapshotFacing(Event ev, ScriptAccessory accessory, string anchor, out float rotation)
+    {
+        rotation = 0;
+        Vector3 origin;
+        if (anchor == "EffectPosition") origin = ev.EffectPosition;
+        else if (!TrySnapshotPosition(accessory, anchor == "Target" ? ev.TargetId : ev.SourceId, out origin)) return false;
+        if (!TrySnapshotPosition(accessory, ev.TargetId, out var target)) return false;
+        var delta = target - origin;
+        if (!float.IsFinite(delta.X) || !float.IsFinite(delta.Z) || delta.X * delta.X + delta.Z * delta.Z < .0001f) return false;
+        rotation = MathF.Atan2(delta.X, delta.Z);
+        return true;
     }
 
     private static unsafe double DraftNowMs()
@@ -103,7 +122,16 @@ public static partial class KdyDraftGenerator
 
     private void QueueAoeLocked(ulong source, uint action, string group, int duration, Action<int> send)
     {
-        _pending[(source, action)] = new PendingAoe { Name = _active[(source, action)], Group = group, End = DraftNowMs() + duration, Send = send };
+        var now = DraftNowMs();
+        var cohort = group.StartsWith("Manual_", StringComparison.Ordinal) ? group : "";
+        var earliestStart = double.PositiveInfinity;
+        if (cohort.Length == 0)
+            foreach (var item in _pending.Values)
+                if (item.BaseGroup == group && item.BatchStart <= now && now - item.BatchStart <= Math.Max(0, WaveBatchWindowMs) && item.BatchStart < earliestStart)
+                { earliestStart = item.BatchStart; cohort = item.Group; }
+        if (cohort.Length == 0) cohort = group + "_Batch_" + _serial;
+        _pending[(source, action)] = new PendingAoe { Name = _active[(source, action)], BaseGroup = group, Group = cohort,
+            BatchStart = double.IsPositiveInfinity(earliestStart) ? now : earliestStart, End = now + duration, Send = send };
     }
 
     private void UpdateDraftFrame()

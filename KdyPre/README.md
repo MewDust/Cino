@@ -2,7 +2,7 @@
 
 DrawPre 是用于 KDY 绘制开发的 ARR 数据记录插件，支持卫月 API 15 / .NET 10。记录非玩家技能、范围候选、NPC/EObj、点名、连线和状态/Buff，并根据已记录片段生成 KDY 绘制草稿。
 
-当前版本：**0.1.0.7**。新增 Buff/环境控制汇总及草稿入口，提供按数字技能ID编辑的范围修订 JSON，可补月环内径、角度和锚点，选择位置锁定或Owner朝向随动。保留标准 Omen 扇形角度解析、分波显示、读条/EObj结束清图和单次全场AOE过滤。详细适配依据见 [KDY适配记录](./DrawPre/KDY适配记录.md)。
+当前版本：**0.1.0.8**。支持静态参考本机ScriptCache中的同区域、同数字技能ID、读条事件常量绘制，补充月环内径、扇形角度、锚点和朝向；新增目标方向、旋转偏移、局部Offset及按起读批次分波。人工范围修订优先，来源与冲突写入 `.references.json`。详细适配依据见 [KDY适配记录](./DrawPre/KDY适配记录.md)。
 
 ## 安装
 
@@ -14,7 +14,7 @@ https://raw.githubusercontent.com/MewDust/Cino/main/pluginmaster.json
 
 保存并刷新插件列表，搜索 **DrawPre** 后安装。输入 `/drawpre` 打开界面。该地址也提供同仓库的[海豹助手](../DigPlugins/)。
 
-也可以[下载完整插件包](./DrawPre-0.1.0.7.zip)，解压后通过卫月开发插件设置加载 `DrawPre.dll`，保留同目录的 JSON 等文件。
+也可以[下载完整插件包](./DrawPre-0.1.0.8.zip)，解压后通过卫月开发插件设置加载 `DrawPre.dll`，保留同目录的 JSON 以及两个 `Microsoft.CodeAnalysis` DLL 等依赖文件。
 
 ## 使用与范围
 
@@ -29,7 +29,7 @@ https://raw.githubusercontent.com/MewDust/Cino/main/pluginmaster.json
 ## 源码与构建
 
 - [DrawPre/](./DrawPre/)：插件源码、项目、测试源码及构建脚本。
-- [DrawPre-0.1.0.7.zip](./DrawPre-0.1.0.7.zip)：编译完成的安装包，包含 DLL、插件清单、依赖清单、PDB 和说明。
+- [DrawPre-0.1.0.8.zip](./DrawPre-0.1.0.8.zip)：编译完成的完整安装包，包含插件、语法解析依赖、清单、PDB 和说明。
 - [根目录 pluginmaster.json](../pluginmaster.json)：唯一的卫月仓库清单，包含两个插件；安装与更新地址固定到对应安装包的 Git 提交。
 
 安装 .NET 10 SDK 和国服卫月开发文件后，在 `DrawPre` 目录运行：

@@ -18,6 +18,8 @@ public sealed record DraftOptions
     public bool SequentialRanges { get; init; } = true;
     public string GeometryRulesPath { get; init; } = "";
     public DraftSkillRule[] SkillRules { get; init; } = [];
+    public bool UseScriptReferences { get; init; } = true;
+    public string ScriptReferenceDirectory { get; init; } = "";
 }
 
 public sealed record DraftCastWindow(int Segment, double StartMs, double EndMs);

@@ -17,6 +17,12 @@ public sealed record DraftSkillRule
     public string? Anchor { get; init; }
     public bool SnapshotPosition { get; init; }
     public bool FollowOwnerRotation { get; init; }
+    public string? FacingMode { get; init; }
+    public float RotationOffsetDegrees { get; init; }
+    public Point? Offset { get; init; }
+    public string? WaveGroup { get; init; }
+    public string Origin { get; init; } = "Manual";
+    public uint[] SourceDataIds { get; init; } = [];
     public string Evidence { get; init; } = "";
 }
 
@@ -48,7 +54,13 @@ public static class DraftRules
                 if (size.HasValue && (!float.IsFinite(size.Value) || size <= 0)) throw new InvalidDataException($"技能{rule.ActionId}的长度/全宽/半径必须是正数。");
             if (rule.InnerRadius.HasValue && (!float.IsFinite(rule.InnerRadius.Value) || rule.InnerRadius < 0)) throw new InvalidDataException($"技能{rule.ActionId}的内半径不能为负数。");
             if (rule.AngleDegrees.HasValue && (!float.IsFinite(rule.AngleDegrees.Value) || rule.AngleDegrees is not (> 0 and <= 360))) throw new InvalidDataException($"技能{rule.ActionId}的全角度必须在(0,360]内。");
-            if (rule.SnapshotPosition && rule.FollowOwnerRotation) throw new InvalidDataException($"技能{rule.ActionId}不能同时锁定位置和跟随Owner朝向。");
+            if (rule.SnapshotPosition && rule.FollowOwnerRotation && rule.FacingMode == null) throw new InvalidDataException($"技能{rule.ActionId}不能同时锁定位置和跟随Owner朝向。");
+            if (rule.FacingMode is not (null or "Cast" or "Owner" or "Target" or "TargetSnapshot" or "World")) throw new InvalidDataException($"技能{rule.ActionId}的facingMode应为Cast/Owner/Target/TargetSnapshot/World。");
+            if (rule.SnapshotPosition && rule.FacingMode == "Owner") throw new InvalidDataException($"技能{rule.ActionId}的位置锁定后没有Owner可跟随朝向。");
+            if (!float.IsFinite(rule.RotationOffsetDegrees) || MathF.Abs(rule.RotationOffsetDegrees) > 3600) throw new InvalidDataException($"技能{rule.ActionId}的旋转偏移无效。");
+            if (rule.Offset is {} offset && (!float.IsFinite(offset.X) || !float.IsFinite(offset.Y) || !float.IsFinite(offset.Z))) throw new InvalidDataException($"技能{rule.ActionId}的位置偏移无效。");
+            if (rule.WaveGroup?.Length > 80) throw new InvalidDataException($"技能{rule.ActionId}的waveGroup过长。");
+            if (rule.SourceDataIds == null || rule.SourceDataIds.Any(id => id == 0)) throw new InvalidDataException($"技能{rule.ActionId}的sourceDataIds无效。");
         }
         return options with { SkillRules = rules };
     }
@@ -60,8 +72,8 @@ public static class DraftRules
         Radius = rule.Radius ?? shape.Radius, InnerRadius = rule.InnerRadius ?? shape.InnerRadius,
         AngleDegrees = rule.AngleDegrees ?? shape.AngleDegrees,
         AngleConflict = rule.AngleDegrees.HasValue ? false : shape.AngleConflict,
-        AngleBasis = rule.AngleDegrees.HasValue ? "人工修订：" + rule.Evidence : shape.AngleBasis,
-        Basis = shape.Basis + "；人工修订：" + rule.Evidence,
+        AngleBasis = rule.AngleDegrees.HasValue ? (rule.Origin == "ScriptCache" ? "本地脚本参考：" : "人工修订：") + rule.Evidence : shape.AngleBasis,
+        Basis = shape.Basis + (rule.Origin == "ScriptCache" ? "；本地脚本参考：" : "；人工修订：") + rule.Evidence,
         Note = UpdatedNote(rule, shape.Note),
     };
 
