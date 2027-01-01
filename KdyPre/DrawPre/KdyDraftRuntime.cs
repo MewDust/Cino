@@ -1,0 +1,183 @@
+using System.Text;
+
+namespace DrawPre;
+
+public static partial class KdyDraftGenerator
+{
+    private sealed record EObjPlan(EObjDraft Evidence, DraftPlan? Range, bool SpatialCandidate, byte[] States);
+
+    private static Dictionary<uint,string> BuildWaveGroups(DraftPlan[] plans)
+    {
+        var parent=plans.ToDictionary(p=>p.Evidence.Action.Id,p=>p.Evidence.Action.Id);
+        uint Root(uint id) { while(parent[id]!=id) id=parent[id]; return id; }
+        for(var i=0;i<plans.Length;i++) for(var j=i+1;j<plans.Length;j++)
+        {
+            var a=plans[i]; var b=plans[j];
+            if(!a.HasDrawing || !b.HasDrawing || a.DrawType!=b.DrawType || a.Radius!=b.Radius || a.Width!=b.Width || a.Length!=b.Length) continue;
+            if(!a.Evidence.SourceDataIds.Intersect(b.Evidence.SourceDataIds).Any()) continue;
+            if(!a.Evidence.Windows.Any(x=>b.Evidence.Windows.Any(y=>x.Segment==y.Segment &&
+                Math.Abs(x.StartMs-y.StartMs)<=500 && Math.Abs(x.EndMs-y.EndMs)>=250 && Math.Abs(x.EndMs-y.EndMs)<=30000))) continue;
+            var ar=Root(a.Evidence.Action.Id); var br=Root(b.Evidence.Action.Id);
+            parent[Math.Max(ar,br)]=Math.Min(ar,br);
+        }
+        return parent.Keys.ToDictionary(id=>id,id=>"Wave_"+Root(id));
+    }
+
+    private static EObjPlan[] EObjPlans(DraftSession session,DraftOptions options) => session.EObjs.Select(e=>
+    {
+        var candidates=e.Ranges.Select(r=>r with { Action=OmenGeometry.Complete(r.Action) })
+            .Where(r=>KdyDraftCapture.Matches(r.Action,options.SkillFilter) && !IsRaidwide(r.Action,[r.Range],options)).ToArray();
+        if(candidates.Length==0) return new EObjPlan(e,null,true,[]);
+        var action=candidates[0].Action;
+        // A DataId with different associated geometries is left as TODO instead of choosing one arbitrarily.
+        if(candidates.Any(r=>r.Action.CastType!=action.CastType)) return new EObjPlan(e,null,true,[]);
+        var p=Plan(new DraftSkill { Action=action,Casts=1,Anchors=["Source"],Shapes=candidates.Select(r=>r.Range).ToArray() },options);
+        return new EObjPlan(e,p,candidates.All(r=>!r.DirectAssociation),
+            candidates.Where(r=>r.ActiveState.HasValue).Select(r=>r.ActiveState!.Value).Distinct().Order().ToArray());
+    }).ToArray();
+
+    private static void AppendRuntimeFields(StringBuilder b,DraftSession session,DraftOptions options)
+    {
+        b.AppendLine("    [UserSetting(\"分波显示：同组先显示最早结束的一波\")]");
+        b.AppendLine($"    public bool SequentialRanges {{ get; set; }} = {(options.SequentialRanges?"true":"false")};");
+        b.AppendLine("    [UserSetting(\"同波次读条结束时间容差（毫秒）\")] public int WaveToleranceMs { get; set; } = 150;");
+        b.AppendLine("    [UserSetting(\"启用直接关联的EObj范围候选\")] public bool EnableEObjRanges { get; set; } = true;");
+        b.AppendLine("    [UserSetting(\"启用仅空间邻近关联的EObj范围（需先确认）\")] public bool EnableSpatialEObjRanges { get; set; } = false;");
+        b.AppendLine("    private string _frameHandle = \"\";");
+        b.AppendLine("    private double _lastNow = double.NaN;");
+        b.AppendLine("    private sealed class PendingAoe { public string Name; public string Group; public double End; public Action<int> Send; public bool Visible; }");
+        b.AppendLine("    private readonly Dictionary<(ulong Source, uint Action), PendingAoe> _pending = new();");
+        b.AppendLine("    private readonly Dictionary<ulong, string> _eobjDraws = new();");
+        b.AppendLine("    private readonly HashSet<ulong> _endedEobjs = new();");
+        b.AppendLine("    private sealed class EObjSpec { public DrawTypeEnum Type; public Vector2 Scale; public float Inner; public float Radian; public byte[] States; public bool Spatial; }");
+        b.AppendLine("    private readonly Dictionary<uint, EObjSpec> _eobjSpecs = new()");
+        b.AppendLine("    {");
+        foreach(var ep in EObjPlans(session,options))
+        {
+            if(ep.Range is not {HasDrawing:true} p) continue;
+            var scale=p.DrawType=="Rect" ? $"new Vector2({Float(p.Width!.Value)}, {Float(p.Length!.Value)})" : $"new Vector2({Float(p.Radius!.Value)})";
+            b.AppendLine($"        [{ep.Evidence.Object.DataId}u] = new EObjSpec {{ Type = DrawTypeEnum.{p.DrawType}, Scale = {scale}, Inner = {Float(p.InnerRadius??0)}, Radian = {Float(p.AngleDegrees.HasValue?p.AngleDegrees.Value*MathF.PI/180:MathF.PI*2)}, States = new byte[] {{ {string.Join(", ",ep.States)} }}, Spatial = {(ep.SpatialCandidate?"true":"false")} }},");
+        }
+        b.AppendLine("    };");
+    }
+
+    private static void AppendRuntimeMethods(StringBuilder b,DraftSession session,DraftOptions options)
+    {
+        foreach(var ep in EObjPlans(session,options))
+        {
+            var o=ep.Evidence.Object;
+            b.AppendLine($"    // EObj数字DataId：{o.DataId}（0x{o.DataId:X}）；文字名称：{Comment(o.Name)}。");
+            b.AppendLine($"    // 关联技能：{string.Join("；",ep.Evidence.Ranges.Select(r=>$"{r.Action.Id} {Comment(r.Action.NameZh)} [{r.Association}]").Distinct())}");
+            b.AppendLine("    // EObj按物件存在及记录到的活动状态维护范围；不把HitboxRadius当作AOE半径，不用统一固定秒数销毁。");
+            if(ep.Range is not {HasDrawing:true}) b.AppendLine("    // TODO：缺少明确范围/形状或被全场规则排除，仅生成物件入口。");
+            if(ep.SpatialCandidate) b.AppendLine("    // 仅空间关联候选默认不显示；先核对该物件与技能的真实关系、激活状态和波次。");
+            b.AppendLine($"    [ScriptMethod(name: \"EObj [{o.DataId}] 出现\", eventType: EventTypeEnum.ObjectChanged, eventCondition: [\"DataId:{o.DataId}\", \"Operate:Add\"])]");
+            b.AppendLine($"    public void EObjAdd_{o.DataId}(Event ev, ScriptAccessory accessory) {{ lock (_gate) _endedEobjs.Remove(ev.SourceId); }}");
+            b.AppendLine($"    [ScriptMethod(name: \"EObj [{o.DataId}] 结束清图\", eventType: EventTypeEnum.ObjectChanged, eventCondition: [\"DataId:{o.DataId}\", \"Operate:Remove\"])]");
+            b.AppendLine($"    public void EObjRemove_{o.DataId}(Event ev, ScriptAccessory accessory) {{ lock (_gate) {{ _endedEobjs.Add(ev.SourceId); RemoveEObjLocked(ev.SourceId, accessory); }} }}");
+        }
+        b.AppendLine("""
+
+    private static unsafe double DraftNowMs()
+    {
+        var r = FFXIVClientStructs.FFXIV.Client.Game.ContentsReplayManager.StaticAddressPointers.pInstance;
+        if (r != null && (r->PlaybackControls & FFXIVClientStructs.FFXIV.Client.Game.ContentsReplayPlaybackControl.InPlayback) != 0 && float.IsFinite(r->PositionMs)) return r->PositionMs;
+        return Environment.TickCount64;
+    }
+
+    private void QueueAoeLocked(ulong source, uint action, string group, int duration, Action<int> send)
+    {
+        _pending[(source, action)] = new PendingAoe { Name = _active[(source, action)], Group = group, End = DraftNowMs() + duration, Send = send };
+    }
+
+    private void UpdateDraftFrame()
+    {
+        lock (_gate)
+        {
+            if (_disposed || _accessory == null) return;
+            var now = DraftNowMs();
+            if (!double.IsNaN(_lastNow) && now < _lastNow - 250)
+            {
+                _pending.Clear(); _active.Clear(); _finished.Clear(); _eobjDraws.Clear(); _endedEobjs.Clear();
+                _accessory.Method.RemoveDraw("^" + Prefix + ".*");
+            }
+            _lastNow = now;
+            foreach (var key in new List<(ulong Source, uint Action)>(_pending.Keys))
+                if (_pending[key].End <= now) ClearSkillLocked(key.Source, key.Action, _accessory);
+            var earliest = new Dictionary<string, double>();
+            foreach (var p in _pending.Values)
+                if (!earliest.TryGetValue(p.Group, out var end) || p.End < end) earliest[p.Group] = p.End;
+            foreach (var p in _pending.Values)
+            {
+                var show = EnableRanges && (!SequentialRanges || p.End <= earliest[p.Group] + Math.Max(0, WaveToleranceMs));
+                if (!show && p.Visible) { _accessory.Method.RemoveDraw("^" + p.Name + "$"); p.Visible = false; }
+                if (show && !p.Visible) { p.Send(Math.Max(1, (int)Math.Ceiling(p.End - now))); p.Visible = true; }
+            }
+            UpdateEObjRangesLocked(_accessory);
+        }
+    }
+
+    private unsafe void UpdateEObjRangesLocked(ScriptAccessory accessory)
+    {
+        var seen = new HashSet<ulong>();
+        foreach (var obj in accessory.Data.Objects)
+        {
+            if ((byte)obj.ObjectKind != 7 || obj.Address == 0) continue;
+            var id = obj.GameObjectId;
+            seen.Add(id);
+            if (_endedEobjs.Contains(id) || !EnableRanges || !EnableEObjRanges || !_eobjSpecs.TryGetValue(obj.DataId, out var spec) || (spec.Spatial && !EnableSpatialEObjRanges))
+            { RemoveEObjLocked(id, accessory); continue; }
+            var state = ((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)obj.Address)->EventState;
+            var active = spec.States.Length == 0;
+            foreach (var allowed in spec.States) if (allowed == state) active = true;
+            if (!active) { RemoveEObjLocked(id, accessory); continue; }
+            if (_eobjDraws.ContainsKey(id)) continue;
+            var dp = accessory.Data.GetDefaultDrawProperties();
+            dp.Name = Prefix + "EObj_" + id.ToString("X");
+            dp.Owner = id;
+            dp.Scale = spec.Scale;
+            dp.Radian = spec.Radian;
+            if (spec.Type == DrawTypeEnum.Donut) dp.InnerScale = new Vector2(spec.Inner);
+            dp.Color = accessory.Data.DefaultDangerColor;
+            dp.Delay = 0;
+            dp.DestoryAt = int.MaxValue; // 生命周期由物件移除/退出已记录活动状态逐帧控制，非固定持续秒数。
+            _eobjDraws[id] = dp.Name;
+            accessory.Method.SendDraw(DrawModeEnum.Default, spec.Type, dp);
+        }
+        foreach (var id in new List<ulong>(_eobjDraws.Keys)) if (!seen.Contains(id)) RemoveEObjLocked(id, accessory);
+        foreach (var id in new List<ulong>(_endedEobjs)) if (!seen.Contains(id)) _endedEobjs.Remove(id);
+    }
+
+    private void RemoveEObjLocked(ulong id, ScriptAccessory accessory)
+    {
+        if (_eobjDraws.TryGetValue(id, out var name)) { _eobjDraws.Remove(id); accessory.Method.RemoveDraw("^" + name + "$"); }
+    }
+
+    private void ClearSkillLocked(ulong source, uint action, ScriptAccessory accessory)
+    {
+        _pending.Remove((source, action));
+        if (_active.TryGetValue((source, action), out var name)) { _active.Remove((source, action)); accessory.Method.RemoveDraw("^" + name + "$"); }
+    }
+
+    [ScriptMethod(name: "取消读条清图", eventType: EventTypeEnum.CancelAction, userControl: false)]
+    public void CancelDraftCast(Event ev, ScriptAccessory accessory)
+    {
+        lock (_gate)
+        {
+            if (ev.ActionId > 0) ClearSkillLocked(ev.SourceId, ev.ActionId, accessory);
+            else foreach (var key in new List<(ulong Source, uint Action)>(_active.Keys)) if (key.Source == ev.SourceId) ClearSkillLocked(key.Source, key.Action, accessory);
+        }
+    }
+
+    [ScriptMethod(name: "来源移除清图", eventType: EventTypeEnum.RemoveCombatant, userControl: false)]
+    public void RemoveDraftActor(Event ev, ScriptAccessory accessory)
+    {
+        lock (_gate)
+        {
+            foreach (var key in new List<(ulong Source, uint Action)>(_active.Keys)) if (key.Source == ev.SourceId) ClearSkillLocked(key.Source, key.Action, accessory);
+            _endedEobjs.Add(ev.SourceId); RemoveEObjLocked(ev.SourceId, accessory);
+        }
+    }
+""");
+    }
+}

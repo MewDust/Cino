@@ -1,0 +1,19 @@
+<Project Sdk="Dalamud.CN.NET.Sdk/15.0.0">
+  <PropertyGroup>
+    <Version>0.1.0.6</Version>
+    <AssemblyName>DrawPre</AssemblyName>
+    <RootNamespace>DrawPre</RootNamespace>
+    <Author>MewDust</Author>
+    <Name>DrawPre</Name>
+    <Punchline>ARR 技能、实体、点名与连线记录器</Punchline>
+    <Description>记录 ARR 技能、实体、EObj及范围、点名和连线；生成按波次显示、按读条或物件结束清图的 KDY 草稿，跳过单次全场AOE。</Description>
+    <Tags>ARR;Replay;绘制;记录;开发</Tags>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Use_DalamudPackager>false</Use_DalamudPackager>
+    <DebugType>portable</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="Tests/**/*.cs" />
+    <None Include="DrawPre.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,288 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+
+namespace DrawPre;
+
+public sealed record DraftPlan(DraftSkill Evidence, string DrawType, string Anchor, float? Length, float? Width,
+    float? Radius, float? InnerRadius, float? AngleDegrees, int FallbackDurationMs, int ExtraDurationMs, string[] Missing)
+{
+    public bool HasDrawing => Missing.Length == 0;
+    public bool ExcludedAsRaidwide { get; init; }
+}
+
+public sealed record DraftCode(string Source, string FileName, DraftPlan[] Plans, string[] Notes);
+public sealed record DraftExportResult(string ScriptPath, string DetailsPath, int SkillCount, int DrawingCount);
+
+public static partial class KdyDraftGenerator
+{
+    public static DraftCode Generate(DraftSession session, DraftOptions options)
+    {
+        var selected = session.Skills.Where(s => KdyDraftCapture.Matches(s.Action, options.SkillFilter)).ToArray();
+        if (selected.Length == 0 && session.EObjs.Length == 0) throw new InvalidOperationException("已有记录中没有匹配的技能或EObj。");
+        var plans = selected.Select(s=>Plan(s,options)).ToArray();
+        var waveGroups = BuildWaveGroups(plans);
+        var guid = options.ScriptGuid == Guid.Empty ? Guid.NewGuid() : options.ScriptGuid;
+        var className = "DrawPreDraft_" + guid.ToString("N");
+        var prefix = "DrawPre_" + guid.ToString("N") + "_";
+        var territories = options.TerritoryOverride > 0 ? new[] { options.TerritoryOverride }
+            : selected.SelectMany(s => s.Territories).Where(x => x > 0).Distinct().Order().ToArray();
+        if (territories.Length == 0) territories = session.Territories.Where(x => x > 0).Distinct().Order().ToArray();
+        var notes = new List<string>(session.Notes)
+        {
+            "按已经记录到的片段生成，不表示覆盖整场；玩家技能和普通攻击沿用过滤规则。",
+            "绘制尺寸来自客户端表候选；锚点按本场样本推定，需逐技能核对跟随/快照和实际判定。",
+            "扇形全角度可由标准Omen资源命名解析，注释保留路径依据；未知或冲突角度仍保留TODO。",
+            "只有结算事件的技能不能据此提前预测，保留 TODO 入口；头标和连线不自动猜测攻略。",
+            "普通AOE到读条结束即销毁，不叠加效果包延迟；取消读条、来源移除和重置也清图。",
+            "同组只展示当前最早结束的一波，同波次可同时显示；不把多波并集当成单次全场AOE。",
+            $"全场过滤：实心圆半径阈值 {Number(options.RaidwideRadiusThreshold)} 米；矩形、扇形、月环不按外半径直接过滤。",
+        };
+        if (session.Partial || options.MarkAsIncomplete) notes.Add("数据按不完整片段处理；未出现的前置事件、技能和阶段不会自动补齐。");
+        if (territories.Length == 0) notes.Add("区域ID未知，脚本暂限定 territorys:[0]；使用前填写真实区域ID。");
+        var title = string.IsNullOrWhiteSpace(options.ScriptName) ? session.Label + " KDY绘制草稿" : options.ScriptName.Trim();
+        var author = string.IsNullOrWhiteSpace(options.Author) ? "DrawPre" : options.Author.Trim();
+        var b = new StringBuilder();
+        void L(string line = "") => b.AppendLine(line);
+        L("// DrawPre 生成的粗制 KDY 绘制脚本；此文件供继续编辑。");
+        L("// 记录标题：" + Comment(session.Label));
+        foreach (var note in notes) L("// " + Comment(note));
+        L("// 文字技能ID在本文件中指技能中文名称；同名的不同数字ID分别生成，不合并。");
+        L("using System;"); L("using System.Collections.Generic;"); L("using System.Globalization;");
+        L("using System.Numerics;"); L("using KodakkuAssist.Script;");
+        L("using KodakkuAssist.Module.GameEvent;"); L("using KodakkuAssist.Module.Draw;"); L();
+        L("namespace DrawPre.Generated;");
+        L($"[ScriptType(name: {Literal(title)}, territorys: [{string.Join(", ", territories.Length == 0 ? [0u] : territories)}],");
+        L($"    guid: {Literal(guid.ToString())}, version: \"0.0.0.1\", author: {Literal(author)},");
+        L("    note: \"DrawPre 片段数据生成的范围草稿；含 TODO，尺寸和锚点待核对。\")]");
+        L($"public sealed class {className} : IDisposable"); L("{");
+        L($"    private const string Prefix = {Literal(prefix)};");
+        L("    private readonly object _gate = new object();");
+        L("    private readonly Dictionary<(ulong Source, uint Action), string> _active = new();");
+        L("    private readonly HashSet<(ulong Source, uint Action, string Sequence)> _finished = new();");
+        L("    private ScriptAccessory _accessory;"); L("    private long _serial;"); L("    private bool _disposed;"); L();
+        L("    [UserSetting(\"启用已生成的基础范围（草稿候选）\")]");
+        L("    public bool EnableRanges { get; set; } = true;"); L();
+        AppendRuntimeFields(b,session,options);
+        L("    public void Init(ScriptAccessory accessory)"); L("    {"); L("        lock (_gate)"); L("        {");
+        L("            _accessory = accessory;"); L("            _disposed = false;"); L("            _serial = 0;");
+        L("            _active.Clear();"); L("            accessory.Method.RemoveDraw(\"^\" + Prefix + \".*\");");
+        L("            _finished.Clear();");
+        L("            _pending.Clear(); _eobjDraws.Clear(); _endedEobjs.Clear();");
+        L("            if (_frameHandle.Length > 0) accessory.Method.UnregistFrameworkUpdateAction(_frameHandle);");
+        L("            _lastNow = double.NaN;");
+        L("            _frameHandle = accessory.Method.RegistFrameworkUpdateAction(UpdateDraftFrame, onMainThread: true, registrationKey: Prefix + \"Frame\");");
+        L("        }"); L("    }");
+        foreach (var plan in plans)
+        {
+            var s = plan.Evidence; var a = s.Action; var name = Name(a);
+            L(); L($"    // 数字技能ID：{a.Id}（0x{a.Id:X}）");
+            L("    // 文字技能ID（中文名称）：" + Comment(name));
+            L("    // 记录中的名称语言：" + Comment(a.NameLanguage));
+            L($"    // 本片段观察：读条 {s.Casts} 次，效果包 {s.Effects} 个；来源 DataId：{string.Join(", ", s.SourceDataIds)}。");
+            L($"    // 客户端原值：CastType={a.CastType?.ToString() ?? "未知"}，EffectRange={a.EffectRangeRaw?.ToString() ?? "未知"}，XAxisModifier={a.XAxisModifierRaw?.ToString() ?? "未知"}。");
+            L("    // 范围依据：" + Comment(a.Shape.Basis + "；" + a.Shape.Note));
+            if (a.Shape.AngleBasis.Length > 0) L("    // 扇形全角度依据：" + Comment(a.Shape.AngleBasis));
+            L($"    private const uint Action_{a.Id} = {a.Id}u; // 中文技能名：{Comment(name)}");
+            if (plan.ExcludedAsRaidwide) { L("    // 单次全场AOE：按配置跳过绘制，仅保留ID和名称备注。"); continue; }
+            if (s.Casts > 0)
+            {
+                L($"    [ScriptMethod(name: {Literal(name + " [" + a.Id + "] 读条范围草稿")},");
+                L($"        eventType: EventTypeEnum.StartCasting, eventCondition: [\"ActionId:{a.Id}\"])]");
+                L($"    public void Cast_{a.Id}(Event ev, ScriptAccessory accessory)"); L("    {");
+                if (plan.HasDrawing)
+                {
+                    L($"        // 推定锚点：{AnchorName(plan.Anchor)}；不写死本次录像坐标或角色实体ID。");
+                    L($"        // 本场读条秒数：{string.Join(", ", s.CastSeconds.Select(Number))}；读条结束即销毁，不延长到伤害包到达。");
+                    L($"        // 波次候选组：{waveGroups[a.Id]}；同组只显示当前波，具体机制分组可继续编辑。");
+                    L("        lock (_gate)"); L("        {");
+                    L("            if (_disposed || !EnableRanges || ev.SourceId == 0) return;");
+                    if (plan.Anchor == "Target") L("            if (ev.TargetId == 0 || ev.TargetId == 0xE0000000) return;");
+                    L($"            var duration = ReadDurationMs(ev, {plan.FallbackDurationMs});");
+                    L("            if (duration <= 0) return;");
+                    L("            var dp = accessory.Data.GetDefaultDrawProperties();");
+                    L($"            dp.Name = BeginDrawLocked(ev.SourceId, Action_{a.Id}, accessory);");
+                    if (plan.Anchor == "Source") L("            dp.Owner = ev.SourceId; // 跟随来源，需核对本技能是否应锁定位置。");
+                    else if (plan.Anchor == "Target") L("            dp.Owner = ev.TargetId; // 跟随本次读条目标，需核对是否应在快照时锁定。");
+                    else
+                    {
+                        L("            dp.Owner = 0;");
+                        L("            dp.Position = ev.EffectPosition; // 使用本次事件落点；须检查占位坐标。");
+                    }
+                    if (plan.DrawType is "Rect" or "Fan")
+                    {
+                        L("            dp.FixRotation = true;");
+                        L("            dp.Rotation = ev.SourceRotation; // 读条时面向快照；待核对。");
+                    }
+                    if (plan.DrawType == "Rect") L($"            dp.Scale = new Vector2({Float(plan.Width!.Value)}, {Float(plan.Length!.Value)}); // 全宽、长度（米）");
+                    else L($"            dp.Scale = new Vector2({Float(plan.Radius!.Value)}); // {(plan.DrawType == "Donut" ? "外半径" : "半径")}（米）");
+                    if (plan.DrawType == "Donut")
+                    {
+                        L($"            dp.InnerScale = new Vector2({Float(plan.InnerRadius!.Value)}); // 内半径（米）");
+                        L("            dp.Radian = MathF.PI * 2;");
+                    }
+                    if (plan.DrawType == "Fan") L($"            dp.Radian = {Float(plan.AngleDegrees!.Value)} * MathF.PI / 180; // 全角度转弧度");
+                    L("            dp.Color = accessory.Data.DefaultDangerColor;");
+                    L("            dp.Delay = 0;");
+                    L("            dp.DestoryAt = duration;");
+                    L($"            QueueAoeLocked(ev.SourceId, Action_{a.Id}, {Literal(waveGroups[a.Id])}, duration, remaining =>");
+                    L("            {");
+                    L("                dp.DestoryAt = remaining; // 后一波开始显示时只保留剩余读条时间。");
+                    L($"                accessory.Method.SendDraw(DrawModeEnum.Default, DrawTypeEnum.{plan.DrawType}, dp);");
+                    L("            });");
+                    L("        }");
+                }
+                else foreach (var missing in plan.Missing) L("        // TODO：" + Comment(missing));
+                L("    }");
+            }
+            L($"    [ScriptMethod(name: {Literal(name + " [" + a.Id + "] 结算" + (plan.HasDrawing ? "清图" : "待补"))},");
+            L($"        eventType: EventTypeEnum.ActionEffect, eventCondition: [\"ActionId:{a.Id}\"])]");
+            L($"    public void Effect_{a.Id}(Event ev, ScriptAccessory accessory)"); L("    {");
+            if (plan.HasDrawing) L($"        FinishDraw(ev, Action_{a.Id}, accessory); // 使用Sequence去重，再按来源和技能清理。");
+            else
+            {
+                L($"        // 数字技能ID {a.Id}；文字技能ID：{Comment(name)}。");
+                L("        // TODO：结算时才收到此事件；不能把结算后绘图冒充提前预警。");
+                foreach (var missing in plan.Missing) L("        // TODO：" + Comment(missing));
+            }
+            L("    }");
+        }
+        if (options.IncludeMechanicStubs)
+        {
+            foreach (var id in session.MarkerIds)
+            {
+                L(); L($"    // 点名数字ID：{id}（0x{id:X4}）；文字名称：待填写对应机制名称。");
+                L($"    [ScriptMethod(name: \"头标 [{id:X4}] 待补\", eventType: EventTypeEnum.TargetIcon, eventCondition: [\"Id:{id:X4}\"])]");
+                L($"    public void Marker_{id}(Event ev, ScriptAccessory accessory)"); L("    {");
+                L("        // TODO：根据点名对象、状态和攻略确定分摊/分散/指路；不自动猜半径和持续时间。"); L("    }");
+            }
+            foreach (var id in session.TetherIds)
+            {
+                L(); L($"    // 连线数字ID：{id}（0x{id:X4}）；文字名称：待填写对应机制名称。");
+                foreach (var kind in new[] { "Tether", "TetherRemove" })
+                {
+                    L($"    [ScriptMethod(name: \"连线 [{id:X4}] {kind} 待补\", eventType: EventTypeEnum.{kind}, eventCondition: [\"Id:{id:X4}\"])]");
+                    L($"    public void {kind}_{id}(Event ev, ScriptAccessory accessory)"); L("    {");
+                    L("        // TODO：用本次事件 SourceId/TargetId 关联连线双方，再补机制规则和绘制清理。"); L("    }");
+                }
+            }
+        }
+        L(); L("    // 本片段出现的实体类型（DataId，不是角色实例ID）：");
+        foreach (var n in session.NpcTypes) L($"    // DataId {n.DataId}（0x{n.DataId:X}）：{Comment(n.Name)}；{Comment(n.Kind)}");
+        AppendRuntimeMethods(b,session,options);
+        L();
+        L("    private string BeginDrawLocked(ulong source, uint action, ScriptAccessory accessory)");
+        L("    {"); L("        var key = (source, action);");
+        L("        if (_active.TryGetValue(key, out var previous)) accessory.Method.RemoveDraw(\"^\" + previous + \"$\");");
+        L("        var name = Prefix + action + \"_\" + source.ToString(\"X\") + \"_\" + (++_serial);");
+        L("        _active[key] = name;"); L("        return name;"); L("    }"); L();
+        L("    private void FinishDraw(Event ev, uint action, ScriptAccessory accessory)"); L("    {");
+        L("        lock (_gate)"); L("        {");
+        L("            var source = ev.SourceId;");
+        L("            if (_pending.TryGetValue((source, action), out var pending) && pending.End > DraftNowMs() + 50) return; // 旧结算不能清掉新读条。");
+        L("            var sequence = ev[\"Sequence\"];");
+        L("            if (sequence.Length > 0)"); L("            {");
+        L("                if (!_finished.Add((source, action, sequence))) return;");
+        L("                if (_finished.Count > 4096) { _finished.Clear(); _finished.Add((source, action, sequence)); }");
+        L("            }");
+        L("            if (_active.TryGetValue((source, action), out var name))"); L("            {");
+        L("                _active.Remove((source, action)); _pending.Remove((source, action));"); L("                accessory.Method.RemoveDraw(\"^\" + name + \"$\");");
+        L("            }"); L("        }"); L("    }"); L();
+        L("    private static int ReadDurationMs(Event ev, int fallback)"); L("    {");
+        L("        if (int.TryParse(ev[\"DurationMilliseconds\"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var ms) && ms > 0 && ms <= 600000) return ms;");
+        L("        if (double.TryParse(ev[\"Duration\"], NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) && double.IsFinite(seconds) && seconds > 0 && seconds <= 600) return Math.Max(1, (int)Math.Round(seconds * 1000));");
+        L("        return fallback;"); L("    }"); L();
+        L("    public void Dispose()"); L("    {"); L("        lock (_gate)"); L("        {");
+        L("            _disposed = true;"); L("            _active.Clear();");
+        L("            _finished.Clear();");
+        L("            _pending.Clear(); _eobjDraws.Clear(); _endedEobjs.Clear();");
+        L("            if (_frameHandle.Length > 0) _accessory?.Method.UnregistFrameworkUpdateAction(_frameHandle);");
+        L("            _frameHandle = \"\";");
+        L("            _accessory?.Method.RemoveDraw(\"^\" + Prefix + \".*\");");
+        L("        }"); L("    }"); L("}");
+        return new(b.ToString(), className + ".cs", plans, notes.ToArray());
+    }
+
+    public static DraftExportResult Export(DraftSession session, DraftOptions options, string recordDirectory)
+    {
+        var code = Generate(session, options);
+        var folder = Path.Combine(Path.GetFullPath(recordDirectory), "KdyDrafts");
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, code.FileName);
+        File.WriteAllText(path, code.Source, new UTF8Encoding(true));
+        var details = Path.ChangeExtension(path, ".json");
+        File.WriteAllText(details, JsonSerializer.Serialize(new
+        {
+            sourceLabel = session.Label, options.SkillFilter, incompleteFragment = session.Partial || options.MarkAsIncomplete,
+            code.Notes, skills = code.Plans.Select(p => new { numericSkillId = p.Evidence.Action.Id,
+                textSkillId = Name(p.Evidence.Action), generatedDrawing = p.HasDrawing, p.DrawType, p.Anchor,
+                p.Length, p.Width, p.Radius, p.InnerRadius, p.AngleDegrees, p.FallbackDurationMs, p.ExtraDurationMs, p.Missing,
+                angleBasis = p.Evidence.Action.Shape.AngleBasis, angleConflict = p.Evidence.Action.Shape.AngleConflict,
+                omenId = p.Evidence.Action.OmenId, omenPath = p.Evidence.Action.OmenPath,
+                omenAllyPath = p.Evidence.Action.OmenAllyPath, omenAltId = p.Evidence.Action.OmenAltId,
+                omenAltPath = p.Evidence.Action.OmenAltPath, omenAltAllyPath = p.Evidence.Action.OmenAltAllyPath,
+                p.ExcludedAsRaidwide, lifetime = "读条结束", waves = p.Evidence.Windows }),
+            eobjs = session.EObjs, options.RaidwideRadiusThreshold, options.RaidwideSkillFilter,
+        }, JsonFormat.Pretty), new UTF8Encoding(false));
+        return new(path, details, code.Plans.Length, code.Plans.Count(p => p.HasDrawing));
+    }
+
+    public static DraftPlan Plan(DraftSkill skill) => Plan(skill,new DraftOptions());
+
+    public static DraftPlan Plan(DraftSkill skill, DraftOptions options)
+    {
+        var original = skill.Action;
+        skill = skill with
+        {
+            Action = OmenGeometry.Complete(original),
+            Shapes = skill.Shapes.Select(s => OmenGeometry.Complete(original, s)).ToArray(),
+        };
+        var missing = new List<string>();
+        if (skill.Casts == 0) missing.Add("未记录到该ID读条；需要查明前置信号、实际触发时机和持续时间。");
+        var anchor = skill.Anchors.Length == 1 && skill.Anchors[0] != "Unknown" ? skill.Anchors[0] : "Unknown";
+        if (anchor == "Unknown") missing.Add("范围锚点未知或本场样本不一致，需要确认来源中心/目标中心/地面落点。");
+        var shapes = skill.Shapes.Length > 0 ? skill.Shapes : [skill.Action.Shape];
+        float? One(Func<ShapeInfo, float?> read)
+        {
+            var values = shapes.Select(read).Where(x => x.HasValue && float.IsFinite(x.Value) && x.Value >= 0)
+                .Select(x => MathF.Round(x!.Value, 3)).Distinct().ToArray();
+            return values.Length == 1 ? values[0] : null;
+        }
+        var length = One(s => s.Length); var width = One(s => s.Width); var radius = One(s => s.Radius);
+        var inner = One(s => s.InnerRadius); var angle = One(s => s.AngleDegrees);
+        var type = skill.Action.CastType switch { 2 or 5 or 7 => "Circle", 4 or 12 => "Rect", 3 or 13 => "Fan", 10 => "Donut", _ => "Unknown" };
+        if (type == "Unknown") missing.Add("形状尚不能解释为基础圆形/矩形/扇形/月环，需补真实机制。");
+        if ((type is "Circle" or "Donut") && radius is not > 0) missing.Add("半径缺失或候选不唯一。");
+        if (type == "Rect" && (length is not > 0 || width is not > 0)) missing.Add("矩形长度/全宽缺失或候选不唯一。");
+        if (type == "Fan")
+        {
+            radius ??= length;
+            if (shapes.Any(s => s.AngleConflict)) { angle = null; missing.Add("扇形角度证据冲突，需核对Omen及原记录。"); }
+            if (radius is not > 0) missing.Add("扇形半径缺失或候选不唯一。");
+            if (angle is not (> 0 and <= 360)) missing.Add("扇形全角度缺失或候选不唯一；" + skill.Action.Shape.AngleBasis);
+        }
+        if (type == "Donut" && (!inner.HasValue || inner < 0 || inner >= radius)) missing.Add("月环内半径缺失或不合法，不能由外半径推算。");
+        if (anchor == "Target" && (type is "Rect" or "Fan")) missing.Add("目标中心的定向范围还需确认面向依据。");
+        var durations = skill.CastSeconds.Where(x => float.IsFinite(x) && x > 0 && x <= 600).Order().ToArray();
+        var fallback = durations.Length == 0 ? 0 : (int)Math.Round(durations[durations.Length / 2] * 1000);
+        // A runtime cast event still supplies its own duration; never invent a 3s/5s default.
+        var raidwide = IsRaidwide(skill.Action,shapes,options);
+        if (raidwide) missing.Add("单次全场AOE，按设置不绘制。");
+        return new(skill, type, anchor, length, width, radius, inner, angle, fallback, 0, missing.ToArray()) { ExcludedAsRaidwide = raidwide };
+    }
+
+    private static bool IsRaidwide(ActionInfo action, ShapeInfo[] shapes,DraftOptions options)
+    {
+        if (!string.IsNullOrWhiteSpace(options.RaidwideSkillFilter) && KdyDraftCapture.Matches(action,options.RaidwideSkillFilter)) return true;
+        if (action.CastType is not (2 or 5 or 7) || !float.IsFinite(options.RaidwideRadiusThreshold) || options.RaidwideRadiusThreshold <= 0) return false;
+        var radii=shapes.Select(s=>s.Radius).Where(r=>r.HasValue && float.IsFinite(r.Value)).Select(r=>r!.Value).ToArray();
+        return radii.Length>0 && radii.Min()>=options.RaidwideRadiusThreshold;
+    }
+
+    private static string Name(ActionInfo action) => string.IsNullOrWhiteSpace(action.NameZh) ? "（中文名缺失，待补）" : action.NameZh;
+    private static string AnchorName(string anchor) => anchor switch { "Source" => "来源实体", "Target" => "读条目标实体", "EffectPosition" => "事件地面位置", _ => "未知" };
+    private static string Literal(string value) => JsonSerializer.Serialize(value);
+    private static string Comment(string value) => new(value.Select(c => char.IsControl(c) || c is '\u2028' or '\u2029' ? ' ' : c).ToArray());
+    private static string Number(float value) => value.ToString("0.###", CultureInfo.InvariantCulture);
+    private static string Float(float value) => value.ToString("R", CultureInfo.InvariantCulture) + "f";
+}

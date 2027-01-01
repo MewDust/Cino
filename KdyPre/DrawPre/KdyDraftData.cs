@@ -1,0 +1,235 @@
+using System.Globalization;
+using System.Numerics;
+using System.Text.Json;
+
+namespace DrawPre;
+
+public sealed record DraftOptions
+{
+    public string ScriptName { get; init; } = "";
+    public string Author { get; init; } = "MewDust";
+    public string SkillFilter { get; init; } = "";
+    public uint TerritoryOverride { get; init; }
+    public bool IncludeMechanicStubs { get; init; } = true;
+    public bool MarkAsIncomplete { get; init; } = true;
+    public Guid ScriptGuid { get; init; } = Guid.NewGuid();
+    public float RaidwideRadiusThreshold { get; init; } = 40;
+    public string RaidwideSkillFilter { get; init; } = "";
+    public bool SequentialRanges { get; init; } = true;
+}
+
+public sealed record DraftCastWindow(int Segment, double StartMs, double EndMs);
+
+public sealed record DraftSkill
+{
+    public required ActionInfo Action { get; init; }
+    public int Casts { get; init; }
+    public int Effects { get; init; }
+    public float[] CastSeconds { get; init; } = [];
+    public float[] EffectExtraMs { get; init; } = [];
+    public ShapeInfo[] Shapes { get; init; } = [];
+    public string[] Anchors { get; init; } = [];
+    public uint[] SourceDataIds { get; init; } = [];
+    public uint[] Territories { get; init; } = [];
+    public DraftCastWindow[] Windows { get; init; } = [];
+}
+
+public sealed record DraftSession(string Label, uint[] Territories, DraftSkill[] Skills,
+    uint[] MarkerIds, uint[] TetherIds, EntityInfo[] NpcTypes, bool Partial, string[] Notes)
+{
+    public EObjDraft[] EObjs { get; init; } = [];
+}
+
+// Bounded evidence per skill is kept for the entire session, independently of the recent-event UI.
+public sealed class KdyDraftCapture
+{
+    private sealed class Skill(ActionInfo action)
+    {
+        public ActionInfo Action = action;
+        public int Casts, Effects;
+        public HashSet<float> Durations = [], ExtraMs = [];
+        public HashSet<ShapeInfo> Shapes = [];
+        public HashSet<string> Anchors = [];
+        public HashSet<uint> DataIds = [], Territories = [];
+        public List<DraftCastWindow> Windows = [];
+    }
+    private readonly Dictionary<uint, Skill> skills = [];
+    private readonly Dictionary<string, EntityInfo> actors = [];
+    private readonly Dictionary<uint, EntityInfo> npcTypes = [];
+    private readonly Dictionary<(int Segment, string Source, uint Action), (double ReplayMs, float Duration)> casts = [];
+    private readonly HashSet<uint> markers = [], tethers = [];
+    private readonly HashSet<string> notes = [];
+    private string label = "ARR";
+    private uint initialTerritory;
+    private readonly EObjRangeTracker eobjs = new();
+    public int SkillCount => skills.Count;
+    public int EObjCount => eobjs.TypeCount;
+    public EObjDraft[] EObjSnapshot() => eobjs.Snapshot();
+
+    public void Reset(string title, uint territory)
+    {
+        label = title; initialTerritory = territory;
+        skills.Clear(); actors.Clear(); npcTypes.Clear(); casts.Clear(); markers.Clear(); tethers.Clear(); notes.Clear();
+        eobjs.Reset();
+    }
+
+    public EObjRangeEvidence[] Observe(TimelineEvent e)
+    {
+        // Reinterpret recorded Omen paths too, so pre-0.1.0.6 files need no new replay.
+        if (e.Action is { CastType: 3 or 13 } original && string.IsNullOrEmpty(original.Shape.AngleBasis))
+            e = e with { Action = OmenGeometry.Complete(original) };
+        eobjs.ObserveEntity(e);
+        if (e.Type == "SessionStart" && !string.IsNullOrWhiteSpace(e.Note)) label = e.Note;
+        foreach (var entity in new[] { e.Entity, e.Source, e.Target })
+        {
+            if (entity == null) continue;
+            if (Ids.Valid(Ids.Parse(entity.EntityId)))
+            {
+                var merged = entity;
+                if (entity.KindRaw == 0 && actors.TryGetValue(entity.EntityId, out var prior))
+                    merged = entity with { KindRaw = prior.KindRaw, OwnerId = entity.OwnerId != 0 ? entity.OwnerId : prior.OwnerId };
+                actors[entity.EntityId] = merged;
+            }
+            if (entity.KindRaw != 1 && entity.DataId != 0) npcTypes[entity.DataId] = entity;
+        }
+        if (e.Type == "SegmentStart") { actors.Clear(); casts.Clear(); }
+        if (e.Type == "ObservationError") notes.Add("原始记录存在采集异常，须检查对应时间线。");
+        if (e.Type == "TargetIcon" && e.Id.HasValue) markers.Add(e.Id.Value);
+        if (e.Type.StartsWith("Tether", StringComparison.Ordinal) && e.Id.HasValue) tethers.Add(e.Id.Value);
+        if (e.Type is not ("StartCasting" or "ActionEffect") || e.Action is not { ActionType: 1 } action) return [];
+        if (e.SourceIsPlayer || action.IsPlayerAction || action.IsAutoAttack || IsNormalAttack(action) || IsPlayerOwned(e.SourceId, e.Source)) return [];
+        if (!skills.TryGetValue(action.Id, out var skill)) skills[action.Id] = skill = new(action);
+        if (action.Found) skill.Action = action;
+        if (e.TerritoryId > 0) skill.Territories.Add(e.TerritoryId);
+        if (e.Source is { DataId: > 0 } source) skill.DataIds.Add(source.DataId);
+        skill.Shapes.Add(action.Shape);
+        if (e.Type == "StartCasting")
+        {
+            skill.Casts++;
+            if (e.CastSeconds is > 0 and <= 600 && float.IsFinite(e.CastSeconds.Value)) skill.Durations.Add(e.CastSeconds.Value);
+            skill.Anchors.Add(Anchor(e));
+            if (e.ReplayMs.HasValue && e.CastSeconds is >0 && skill.Windows.Count < 1024)
+                skill.Windows.Add(new(e.Segment,e.ReplayMs.Value,e.ReplayMs.Value+e.CastSeconds.Value*1000));
+            if (e.ReplayMs.HasValue && e.SourceId != null && e.CastSeconds is > 0)
+                casts[(e.Segment, e.SourceId, action.Id)] = (e.ReplayMs.Value, e.CastSeconds.Value);
+        }
+        else
+        {
+            skill.Effects++;
+            if (e.SourceId != null && e.ReplayMs.HasValue && casts.Remove((e.Segment, e.SourceId, action.Id), out var cast))
+            {
+                var extra = e.ReplayMs.Value - cast.ReplayMs - cast.Duration * 1000;
+                if (extra is >= 0 and <= 5000 && skill.ExtraMs.Count < 256) skill.ExtraMs.Add((float)Math.Round(extra));
+            }
+        }
+        return eobjs.Associate(e);
+    }
+
+    public DraftSession Snapshot(bool partial = false)
+    {
+        var rows = skills.Values.OrderBy(s => s.Action.Id).Select(s => new DraftSkill
+        {
+            Action = s.Action, Casts = s.Casts, Effects = s.Effects,
+            CastSeconds = s.Durations.Order().ToArray(), EffectExtraMs = s.ExtraMs.Order().ToArray(),
+            Shapes = s.Shapes.ToArray(), Anchors = s.Anchors.Order().ToArray(),
+            SourceDataIds = s.DataIds.Order().ToArray(), Territories = s.Territories.Order().ToArray(),
+            Windows = s.Windows.ToArray(),
+        }).ToArray();
+        var territories = rows.SelectMany(s => s.Territories).Where(t => t > 0).Distinct().Order().ToArray();
+        if (territories.Length == 0 && initialTerritory > 0) territories = [initialTerritory];
+        return new(label, territories, rows, markers.Order().ToArray(), tethers.Order().ToArray(),
+            npcTypes.Values.OrderBy(n => n.DataId).ToArray(), partial, notes.ToArray()) { EObjs = eobjs.Snapshot() };
+    }
+
+    public static bool Matches(ActionInfo action, string filter)
+    {
+        var tokens = filter.Split([',', '，', ';', '；', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return tokens.Length == 0 || tokens.Any(token =>
+            token.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                ? uint.TryParse(token.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var hex) && action.Id == hex
+                : uint.TryParse(token, NumberStyles.None, CultureInfo.InvariantCulture, out var id)
+                    ? action.Id == id : action.NameZh.Contains(token, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool IsNormalAttack(ActionInfo a) => a.ActionCategoryId == 1 || a.NameZh.Trim() is
+        "攻击" or "射击" or "自动攻击" or "自动射击" ||
+        string.Equals(a.NameZh.Trim(), "Attack", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(a.NameZh.Trim(), "Auto-attack", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(a.NameZh.Trim(), "Shot", StringComparison.OrdinalIgnoreCase);
+
+    private bool IsPlayerOwned(string? id, EntityInfo? entity)
+    {
+        var seen = new HashSet<string>();
+        for (var i = 0; i < 8 && id != null && seen.Add(id); i++)
+        {
+            if (entity == null || entity.KindRaw == 0) entity = actors.GetValueOrDefault(id) ?? entity;
+            if (entity?.KindRaw == 1) return true;
+            if (entity == null || !Ids.Valid(entity.OwnerId)) break;
+            id = Ids.Hex(entity.OwnerId); entity = null;
+        }
+        return false;
+    }
+
+    private static string Anchor(TimelineEvent e)
+    {
+        if(e.RangeAnchorHint is "Source" or "Target") return e.RangeAnchorHint;
+        if (Ids.Valid(Ids.Parse(e.SourceId ?? "")) && e.SourceId == e.TargetId) return "Source";
+        if (e.EffectPosition is not { } effect) return "Unknown";
+        if (!float.IsFinite(effect.X) || !float.IsFinite(effect.Y) || !float.IsFinite(effect.Z)) return "Unknown";
+        if (e.Source?.Position is { } source && Vector3.Distance(source.Vector, effect.Vector) <= .5f) return "Source";
+        if (Ids.Valid(Ids.Parse(e.TargetId ?? "")) && e.TargetId != e.SourceId && e.Target?.Position is { } target &&
+            Vector3.Distance(target.Vector, effect.Vector) <= .5f) return "Target";
+        // Zero can be a real arena coordinate. It is accepted above when corroborated by an actor position;
+        // without corroboration it is ambiguous with the packet's common zero placeholder.
+        if (effect.Vector.LengthSquared() < .01f) return "Unknown";
+        return "EffectPosition";
+    }
+}
+
+public static class KdyDraftImport
+{
+    public static DraftSession Load(string input)
+    {
+        var path = Path.GetFullPath(input.Trim().Trim('"'));
+        var folder = Directory.Exists(path) ? path : Path.GetDirectoryName(path)!;
+        var events = Directory.Exists(path) || Path.GetFileName(path).Equals("session.json", StringComparison.OrdinalIgnoreCase)
+            ? Path.Combine(folder, "events.jsonl") : path;
+        if (!File.Exists(events)) throw new FileNotFoundException("需要所选记录目录中的 events.jsonl。", events);
+        var privacy = new PlayerRecordFilter();
+        // Discover player ownership first so older records also filter player-side
+        // events regardless of order; keep NPC evidence and raw parameters intact.
+        foreach(var line in File.ReadLines(events))
+        {
+            if(string.IsNullOrWhiteSpace(line)) continue;
+            var item=JsonSerializer.Deserialize<TimelineEvent>(line,JsonFormat.Compact);
+            if(item!=null) privacy.Remember(item);
+        }
+        var capture = new KdyDraftCapture();
+        capture.Reset(privacy.ScrubText(Path.GetFileName(folder)), 0);
+        var partial = true;
+        var report = Path.Combine(folder, "session.json");
+        if (File.Exists(report))
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(report));
+            var root = document.RootElement;
+            var label = root.TryGetProperty("label", out var l) ? l.GetString() ?? "ARR" : "ARR";
+            var territory = root.TryGetProperty("territoryId", out var t) ? t.GetUInt32() : 0;
+            capture.Reset(privacy.ScrubText(label), territory);
+            partial = root.TryGetProperty("detectedDataLoss", out var loss) && loss.GetBoolean();
+        }
+        var lineNumber = 0;
+        foreach (var line in File.ReadLines(events))
+        {
+            lineNumber++;
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            try
+            {
+                var e = JsonSerializer.Deserialize<TimelineEvent>(line, JsonFormat.Compact)
+                    ?? throw new JsonException("空事件");
+                if(privacy.Apply(e) is {} exported) capture.Observe(exported);
+            }
+            catch (JsonException ex) { throw new InvalidDataException($"记录第 {lineNumber} 行不是有效事件；请停止保存后重试。", ex); }
+        }
+        return capture.Snapshot(partial);
+    }
+}

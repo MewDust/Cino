@@ -1,0 +1,13 @@
+{
+  "Author": "MewDust",
+  "Name": "DrawPre",
+  "InternalName": "DrawPre",
+  "AssemblyVersion": "0.1.0.6",
+  "Description": "记录 ARR 技能、实体、EObj及范围、点名和连线，生成分波显示、按读条或物件结束清图的 KDY 草稿，跳过单次全场AOE。",
+  "Punchline": "ARR 绘制开发数据记录器",
+  "ApplicableVersion": "any",
+  "DalamudApiLevel": 15,
+  "LoadRequiredState": 0,
+  "CanUnloadAsync": false,
+  "Tags": ["ARR", "Replay", "绘制", "开发"]
+}
